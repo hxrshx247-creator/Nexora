@@ -38,7 +38,11 @@ export async function getPage(id: string): Promise<ConfluencePage> {
   };
 }
 
-/** Ids of every page with a label in a space. */
+/**
+ * Ids of the pages with a label in a space. Tries CQL search first; on a new site the search
+ * index can lag by minutes, so when search finds nothing it lists the space's pages directly
+ * (ingestPostmortem checks each page's label and space itself).
+ */
 export async function findLabelledPageIds(spaceKey: string, label: string): Promise<string[]> {
   const cql = `type=page and space="${spaceKey}" and label="${label}"`;
   const out: string[] = [];
@@ -47,9 +51,30 @@ export async function findLabelledPageIds(spaceKey: string, label: string): Prom
     const res = await api.asApp().requestConfluence(route`/wiki/rest/api/content/search?cql=${cql}&limit=50&start=${String(start)}`);
     const page = await json<{ results: { id: string }[]; size: number }>(res, 'page search');
     out.push(...page.results.map((r) => r.id));
-    if (page.results.length < 50) return out;
+    if (page.results.length < 50) break;
     start += 50;
   }
+  return out.length ? out : listSpacePageIds(spaceKey);
+}
+
+/** Every current page in a space, up to 1000, without the search index. */
+export async function listSpacePageIds(spaceKey: string, max = 1000): Promise<string[]> {
+  const spacesRes = await api.asApp().requestConfluence(route`/wiki/api/v2/spaces?keys=${spaceKey}`);
+  const spaceId = (await json<{ results: { id: string }[] }>(spacesRes, `find space ${spaceKey}`)).results[0]?.id;
+  if (!spaceId) throw new UpstreamError(`Confluence space ${spaceKey} was not found. Check the postmortem space key in Nexora settings.`, 404);
+  const out: string[] = [];
+  let cursor = '';
+  while (out.length < max) {
+    const res = await api
+      .asApp()
+      .requestConfluence(cursor ? route`/wiki/api/v2/spaces/${spaceId}/pages?limit=250&status=current&cursor=${cursor}` : route`/wiki/api/v2/spaces/${spaceId}/pages?limit=250&status=current`);
+    const page = await json<{ results: { id: string }[]; _links?: { next?: string } }>(res, 'list pages');
+    out.push(...page.results.map((r) => r.id));
+    const next = page._links?.next?.match(/[?&]cursor=([^&]+)/)?.[1];
+    if (!next) break;
+    cursor = decodeURIComponent(next);
+  }
+  return out;
 }
 
 /** Add-on 6: create a page, or update it when one with the same title exists in the space. */

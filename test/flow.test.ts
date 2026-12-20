@@ -39,6 +39,7 @@ const deployments: { id: number; sha: string; state: string; created_at: string 
 const ancestry = new Map<string, string[]>(); // deployed sha -> shas it contains
 const userDenied = new Set<string>(); // issue or project keys the calling user cannot open
 const appBlocked = { on: false };
+const searchIndex = { lagging: false }; // a new site whose Confluence search has not indexed the pages yet
 const closedAccounts = new Set<string>(); // accounts the privacy API reports as closed
 const reportedAccounts: { accountId: string; updatedAt: string }[][] = []; // Forge blocks asApp for MCP-invoked actions
 let clock = Date.parse('2026-03-01T00:00:00Z');
@@ -96,6 +97,7 @@ function jiraHandler(path: string, init?: { method?: string; body?: string }) {
 }
 function confluenceHandler(path: string, init?: { method?: string; body?: string }) {
   let m: RegExpMatchArray | null;
+  if (path === '/wiki/api/v2/spaces/9/pages?limit=250&status=current') return ok({ results: [...pages.keys(), ...digestPages.keys()].map((id) => ({ id })), _links: {} });
   if (path === '/wiki/api/v2/spaces?keys=SRE') return ok({ results: [{ id: '9' }] });
   if ((m = path.match(/^\/wiki\/api\/v2\/spaces\/9\/pages\?title=(.+)&limit=1$/))) {
     const hit = [...digestPages.values()].find((p) => p.title === m![1]);
@@ -117,7 +119,10 @@ function confluenceHandler(path: string, init?: { method?: string; body?: string
     return ok({ id: m[1], title: p.title, spaceId: '9', body: { storage: { value: p.storage } }, labels: { results: p.labels.map((name) => ({ name })) }, _links: { webui: `/spaces/SRE/pages/${m[1]}`, base: `${SITE}/wiki` } });
   }
   if (path.startsWith('/wiki/api/v2/spaces/9')) return ok({ key: 'SRE' });
-  if (path.startsWith('/wiki/rest/api/content/search')) return ok({ results: [...pages.keys()].map((id) => ({ id })), size: pages.size });
+  if (path.startsWith('/wiki/rest/api/content/search')) {
+    const ids = searchIndex.lagging ? [] : [...pages.keys()];
+    return ok({ results: ids.map((id) => ({ id })), size: ids.length });
+  }
   throw new Error(`unhandled Confluence ${path}`);
 }
 
@@ -195,7 +200,7 @@ const flowSeed = async () => {
 beforeEach(() => {
   db.clear(); issues.clear(); remoteLinks.clear(); pages.clear(); prs.clear(); comments.length = 0;
   issueLinks.length = 0; digestPages.clear(); deployments.length = 0; ancestry.clear();
-  userDenied.clear(); appBlocked.on = false; closedAccounts.clear(); reportedAccounts.length = 0;
+  userDenied.clear(); appBlocked.on = false; searchIndex.lagging = false; closedAccounts.clear(); reportedAccounts.length = 0;
   vi.setSystemTime(new Date('2026-12-21T10:00:00Z'));
 });
 
@@ -519,5 +524,15 @@ describe('resolver guards', () => {
     expect((await call('draftActionItems', { issueKey: 'ENG-41' })).error.code).toBe('INVALID_INPUT');
     expect((await storage.listIncidentsStored()).map((i) => i.key)).not.toContain('ENG-41');
     expect((await call('runMatch', { issueKey: 'inc-3' })).ok).toBe(true);
+  });
+});
+
+describe('new site', () => {
+  it('finds postmortems even before Confluence search has indexed them', async () => {
+    await flowSeed();
+    searchIndex.lagging = true;
+    const core = await import('../src/backend/services/core');
+    const r = await core.syncAll();
+    expect(r).toEqual({ incidents: 6, postmortems: 6, actions: 11 });
   });
 });
