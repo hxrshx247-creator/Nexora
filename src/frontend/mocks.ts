@@ -101,7 +101,7 @@ export function createMockBackend(opts: { configured?: boolean } = {}) {
         postmortem: inc.postmortemPageId
           ? { pageId: inc.postmortemPageId, title: `Postmortem: ${inc.key} ${inc.summary}`, incidentKey: inc.key, rootCause: inc.rootCause ?? '', actionItemKeys: inc.actionItemKeys, url: `${SITE}/wiki/spaces/SRE/pages/${inc.postmortemPageId}`, parsedAt: new Date().toISOString() }
           : undefined,
-        matches: (data.matches[inc.key] ?? []).map((m) => ({ ...m, pastActions: pastActions(m.pastIncidentKey) })),
+        matches: (data.matches[inc.key] ?? []).map((m) => ({ ...m, pastActions: pastActions(m.pastIncidentKey), pastOccurredAt: incident(m.pastIncidentKey)?.occurredAt })),
       };
     },
     runMatch: (p) => (need(), data.matches[p.issueKey] ?? []),
@@ -146,7 +146,10 @@ export function createMockBackend(opts: { configured?: boolean } = {}) {
         .filter((i) => !p.service || i.services.includes(p.service))
         .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt))
         .slice(0, p.limit ?? 50)
-        .map((i) => ({ ...i, matchCount: (data.matches[i.key] ?? []).filter((m) => m.feedback !== 'dismissed').length }));
+        .map((i) => {
+          const live = (data.matches[i.key] ?? []).filter((m) => m.feedback !== 'dismissed');
+          return { ...i, matchCount: live.length, matchedKeys: live.map((m) => m.pastIncidentKey) };
+        });
     },
     getDashboardStats: (): DashboardStats => (need(), computeStatsFrom(data.incidents, data.actions, Object.values(data.matches).flat())),
     getTrends: (p) => {

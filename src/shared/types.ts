@@ -210,7 +210,10 @@ export type Result<T> =
   | { ok: true; data: T }
   | { ok: false; error: { code: ErrorCode; message: string } };
 
-export type MatchWithActions = RecurrenceMatch & { pastActions: ActionItem[] };
+export type MatchWithActions = RecurrenceMatch & { pastActions: ActionItem[]; pastOccurredAt?: string };
+
+/** A row of listIncidents: the incident plus the past incidents it live-matches. */
+export type IncidentRow = Incident & { matchCount: number; matchedKeys: string[] };
 
 export interface IncidentView {
   incident: Incident;

@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react';
-import type { ActionItem, DashboardStats, DigestResult, Incident, LadderStage, Trends } from '../../src/shared/types';
+import type { ActionItem, DashboardStats, DigestResult, IncidentRow, LadderStage, Trends } from '../../src/shared/types';
 import { RISK_ORDER } from '../../src/shared/types';
 import { call } from './api';
 import { ErrorBox, Link, Spinner, StageBadge, useLoad } from './components';
 import { STAGE_LABEL, STAGE_TONE, pct, shortDate } from './format';
+import { RecurrenceStrip } from './trace';
 
-type IncidentRow = Incident & { matchCount: number };
 const RISKY: LadderStage[] = ['CLOSED_NO_EVIDENCE', 'OVERDUE', 'OPEN'];
 
 export function Dashboard() {
@@ -70,6 +70,8 @@ export function Dashboard() {
         <Tile label="Done fixes verified" value={pct(s.verificationRate)} tone={s.verificationRate < 0.5 ? 'warning' : 'success'} note="Merged, released and checked in production" />
         <Tile label="Fixes that did not hold" value={String(s.ineffectiveFixCount ?? 0)} tone={s.ineffectiveFixCount ? 'danger' : undefined} note="Verified, yet the failure came back" />
       </div>
+
+      {incidents.data && <RecurrenceStrip rows={incidents.data} />}
 
       <section className="card">
         <h2>Where every fix stands</h2>

@@ -104,7 +104,11 @@ define<{ issueKey: string }>('getIncidentView', true, async (p): Promise<Inciden
   if (!incident) throw new AppError('NOT_FOUND', `${issueKey} has not been ingested yet. Press Re-check.`);
   const postmortem = incident.postmortemPageId ? await store.getPostmortem(incident.postmortemPageId) : undefined;
   const matches = await Promise.all(
-    (await store.getMatches(issueKey)).map(async (m) => ({ ...m, pastActions: await svc.pastActionsOf(m.pastIncidentKey) })),
+    (await store.getMatches(issueKey)).map(async (m) => ({
+      ...m,
+      pastActions: await svc.pastActionsOf(m.pastIncidentKey),
+      pastOccurredAt: (await store.getIncident(m.pastIncidentKey))?.occurredAt,
+    })),
   );
   return { incident, postmortem, matches };
 });
@@ -179,10 +183,10 @@ define('listIncidents', true, async (p) => {
     .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt))
     .slice(0, limit);
   return Promise.all(
-    incidents.map(async (i) => ({
-      ...i,
-      matchCount: (await store.getMatches(i.key)).filter((m) => m.feedback !== 'dismissed').length,
-    })),
+    incidents.map(async (i) => {
+      const live = (await store.getMatches(i.key)).filter((m) => m.feedback !== 'dismissed');
+      return { ...i, matchCount: live.length, matchedKeys: live.map((m) => m.pastIncidentKey) };
+    }),
   );
 });
 

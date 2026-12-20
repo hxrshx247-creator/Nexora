@@ -17,12 +17,12 @@ export function StageBadge({ stage }: { stage: LadderStage }) {
 
 const STEPS = ['Open', 'Done', 'Merged', 'Released', 'Verified'];
 
-/** The evidence ladder as five steps. The step where evidence stops is marked with the stage's tone. */
+/** The evidence ladder as five steps. The rail is solid while evidence holds and frays where a red flag stops it. */
 export function Ladder({ stage }: { stage: LadderStage }) {
   const level = ladderLevel(stage);
   const tone = STAGE_TONE[stage];
   return (
-    <ol className="ladder" aria-label={`Evidence ladder: ${STAGE_LABEL[stage]}`}>
+    <ol className={`ladder${level < 4 && (tone === 'danger' || tone === 'warning') ? ` fray-${tone}` : ''}`} aria-label={`Evidence ladder: ${STAGE_LABEL[stage]}`}>
       {STEPS.map((s, i) => (
         <li key={s} className={i < level ? 'reached' : i === level ? `current tone-${tone}` : 'todo'}>
           <span className="dot" />

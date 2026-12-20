@@ -233,3 +233,49 @@ textarea.mono, input.mono { font-family: ui-monospace, SFMono-Regular, Menlo, mo
 .demo-card { margin-top: 16px; }
 .demo-card h2 { font-size: 14px; }
 .demo-log { max-height: 160px; overflow: auto; margin: 0; padding-left: 18px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+/* ---- Recurrence trace: incidents on one line, matches as arcs, a rail that frays where proof stops ---- */
+:root { --mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace; --trace-ink: var(--ds-text, #172b4d); --trace-quiet: var(--ds-border-bold, #8590a2); }
+.mono, .key, .score-num, .tile-value { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.key { font-size: 0.94em; letter-spacing: -0.01em; }
+.score-num { font-weight: 600; }
+.tile-value { font-weight: 600; letter-spacing: -0.02em; }
+.glyph { vertical-align: -2px; flex: none; }
+.eyebrow { display: inline-flex; align-items: center; gap: 4px; }
+
+.trace-arc { position: relative; margin: 10px 0 2px; padding: 18px 0 0; display: grid; grid-template-columns: auto 1fr auto; align-items: end; }
+.trace-arc svg { grid-column: 1 / -1; grid-row: 1; width: 100%; height: 34px; overflow: visible; padding: 0 5px; box-sizing: border-box; }
+.arc-base { stroke: var(--border); stroke-width: 1.5; }
+.arc-loop { fill: none; stroke: var(--trace-ink); stroke-width: 1.75; stroke-linecap: round; }
+.arc-label { position: absolute; top: 0; left: 0; right: 0; text-align: center; font-size: 11px; color: var(--text-subtle); }
+.arc-node { grid-row: 2; display: flex; flex-direction: column; gap: 0; font-size: 12px; margin-top: -6px; }
+.arc-node.past { grid-column: 1; align-items: flex-start; }
+.arc-node.now { grid-column: 3; align-items: flex-end; }
+.arc-node .node-dot { width: 11px; height: 11px; border-radius: 50%; border: 2px solid var(--trace-ink); background: var(--surface); }
+.arc-node.now .node-dot { background: var(--trace-ink); }
+.arc-node .mono { font-weight: 600; margin-top: 4px; }
+.arc-date { color: var(--text-subtlest); font-size: 11px; }
+
+.trace-strip h2 { display: inline-flex; align-items: center; gap: 6px; }
+.strip { position: relative; height: 84px; margin-top: 4px; }
+.strip svg { position: absolute; inset: 0 0 24px 0; width: 100%; height: 60px; overflow: visible; }
+.strip-base { stroke: var(--border); stroke-width: 1.5; }
+.strip-tick { stroke: var(--border); stroke-width: 1; }
+.strip-arc { fill: none; stroke: var(--trace-ink); stroke-width: 1.5; stroke-linecap: round; }
+.strip .node-dot { position: absolute; top: 46px; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: var(--surface); border: 1.5px solid var(--trace-quiet); }
+.strip-node.matched .node-dot { border: 2px solid var(--trace-ink); width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; }
+.strip-node:hover .node-dot, .strip-node:focus-visible .node-dot { background: var(--trace-ink); border-color: var(--trace-ink); }
+.strip-node:focus-visible { outline: none; }
+.strip-key { position: absolute; top: 54px; transform: translateX(-50%); font-size: 11px; font-weight: 600; color: var(--text); white-space: nowrap; }
+.strip-month { position: absolute; top: 70px; transform: translateX(-50%); font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-subtlest); pointer-events: none; }
+
+.draw { animation: nx-draw 600ms ease-out both; }
+/* Reveals right to left: the loop runs from the new incident back to the past one. */
+@keyframes nx-draw { from { clip-path: inset(0 0 0 100%); } to { clip-path: inset(0 0 0 0); } }
+@media (prefers-reduced-motion: reduce) { .draw { animation: none; } }
+
+/* Frayed rail: after the step where a red flag stops the evidence, the rest of the rail is a broken line. */
+.ladder[class*='fray-'] li.todo::before { height: 0; background: none; border-top: 2px dashed var(--fray); top: 5px; }
+.ladder[class*='fray-'] li.todo .dot { border-style: dashed; border-color: var(--fray); opacity: 0.7; }
+.ladder.fray-danger { --fray: var(--danger-bold); }
+.ladder.fray-warning { --fray: var(--warning-text); }

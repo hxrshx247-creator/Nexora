@@ -3,6 +3,7 @@ import type { ActionItem, DraftActionItem, IncidentView, MatchWithActions, Recur
 import { call } from './api';
 import { ActionCard, ErrorBox, Link, Spinner, useLoad } from './components';
 import { ago } from './format';
+import { RecurrenceArc, RecursGlyph } from './trace';
 
 export function Panel({ issueKey, siteUrl }: { issueKey: string; siteUrl: string }) {
   const view = useLoad(() => call<IncidentView>('getIncidentView', { issueKey }), [issueKey]);
@@ -45,7 +46,7 @@ export function Panel({ issueKey, siteUrl }: { issueKey: string; siteUrl: string
       </header>
       {recheckError ? <ErrorBox error={recheckError} /> : null}
       {matches.map((m) => (
-        <MatchCard key={m.pastIncidentKey} initial={m} siteUrl={siteUrl} onChanged={view.reload} />
+        <MatchCard key={m.pastIncidentKey} initial={m} newAt={view.data?.incident.occurredAt} siteUrl={siteUrl} onChanged={view.reload} />
       ))}
       {dismissed > 0 && <p className="muted small">{dismissed} match{dismissed > 1 ? 'es' : ''} marked not related.</p>}
       {!notIngested && view.data && <DraftsCard issueKey={issueKey} onCreated={view.reload} />}
@@ -53,7 +54,7 @@ export function Panel({ issueKey, siteUrl }: { issueKey: string; siteUrl: string
   );
 }
 
-function MatchCard({ initial, siteUrl, onChanged }: { initial: MatchWithActions; siteUrl: string; onChanged: () => void }) {
+function MatchCard({ initial, newAt, siteUrl, onChanged }: { initial: MatchWithActions; newAt?: string; siteUrl: string; onChanged: () => void }) {
   const [m, setM] = useState(initial);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<unknown>();
@@ -106,7 +107,7 @@ function MatchCard({ initial, siteUrl, onChanged }: { initial: MatchWithActions;
     <section className="card match">
       <div className="match-head">
         <div>
-          <div className="eyebrow">Possible recurrence of</div>
+          <div className="eyebrow"><RecursGlyph size={12} /> Possible recurrence of</div>
           <h2>
             <Link href={`${siteUrl.replace(/\/$/, '')}/browse/${m.pastIncidentKey}`} className="key">{m.pastIncidentKey}</Link> {m.pastSummary}
           </h2>
@@ -116,6 +117,8 @@ function MatchCard({ initial, siteUrl, onChanged }: { initial: MatchWithActions;
           <span className="score-label">match</span>
         </div>
       </div>
+
+      <RecurrenceArc pastKey={m.pastIncidentKey} pastAt={m.pastOccurredAt} newKey={m.newIncidentKey} newAt={newAt} score={m.score} />
 
       <ul className="chips" aria-label="Why it matches">
         {m.reasons.map((r) => (
