@@ -43,7 +43,7 @@ const REPO = process.env.GITHUB_REPO?.trim() ?? '';
 const GH_TOKEN = process.env.GITHUB_SEED_TOKEN?.trim() ?? '';
 
 const statePath = join(__dirname, '.seed-state.json');
-interface State { keys: Record<string, string>; prs: Record<string, string>; pages: Record<string, string> }
+interface State { keys: Record<string, string>; prs: Record<string, string>; pages: Record<string, string>; linked?: Record<string, boolean> }
 const state: State = existsSync(statePath)
   ? JSON.parse(readFileSync(statePath, 'utf8'))
   : { keys: {}, prs: {}, pages: {} };
@@ -162,6 +162,14 @@ async function ensurePr(a: SeedAction): Promise<string | undefined> {
   return (state.prs[a.key] = pr.html_url);
 }
 
+async function linkPr(seedKey: string, issueKey: string, prUrl: string) {
+  await atl('POST', `/rest/api/3/issue/${issueKey}/remotelink`, {
+    object: { url: prUrl, title: `Pull request ${prUrl.split('/').pop()}` },
+  });
+  (state.linked ??= {})[seedKey] = true;
+  save();
+}
+
 async function transitionToDone(key: string) {
   const { transitions } = await atl<{ transitions: { id: string; to: { statusCategory: { key: string } } }[] }>(
     'GET',
@@ -176,7 +184,17 @@ async function createActions(me: string, versionIds: Record<string, string>) {
   const typeId = await issueTypeId(ENG, ['Task', 'Story']);
   const today = new Date();
   for (const a of SEED_ACTIONS) {
-    if (state.keys[a.key]) continue;
+    if (state.keys[a.key]) {
+      // Re-run after adding GITHUB_REPO and GITHUB_SEED_TOKEN: give earlier issues their demo PR now.
+      if (a.pr && !state.linked?.[a.key]) {
+        const url = await ensurePr(a);
+        if (url) {
+          await linkPr(a.key, state.keys[a.key]!, url);
+          console.log(`  ${state.keys[a.key]} ← ${a.key} now linked to ${url}`);
+        }
+      }
+      continue;
+    }
     const prUrl = await ensurePr(a);
     if (a.pr && !prUrl) console.warn(`  ! ${a.key}: no GitHub repo/token, so its PR is skipped and it will land as CLOSED_NO_EVIDENCE`);
     const labels = [DEFAULT_CONFIG.actionLabel, ...(a.verified ? ['verified'] : [])];
@@ -195,11 +213,7 @@ async function createActions(me: string, versionIds: Record<string, string>) {
     });
     state.keys[a.key] = created.key;
     save();
-    if (prUrl) {
-      await atl('POST', `/rest/api/3/issue/${created.key}/remotelink`, {
-        object: { url: prUrl, title: `Pull request ${prUrl.split('/').pop()}` },
-      });
-    }
+    if (prUrl) await linkPr(a.key, created.key, prUrl);
     if (a.done) await transitionToDone(created.key);
     console.log(`  ${created.key} ← ${a.key} ${a.title} (expect ${a.expectedStage})`);
   }
