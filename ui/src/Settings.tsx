@@ -24,6 +24,8 @@ export function Settings() {
   // Free-text forms of the two escalation lists, parsed on save.
   const [escalateTo, setEscalateTo] = useState('');
   const [escalateBySvc, setEscalateBySvc] = useState('');
+  // Every hook sits above the early returns below, or React throws when loading finishes.
+  const [demo, setDemo] = useState<{ busy: boolean; lines: string[]; done?: boolean }>({ busy: false, lines: [] });
 
   useEffect(() => {
     if (!loaded.data) return;
@@ -60,7 +62,6 @@ export function Settings() {
     }
   }
 
-  const [demo, setDemo] = useState<{ busy: boolean; lines: string[]; done?: boolean }>({ busy: false, lines: [] });
   async function loadDemo() {
     setDemo({ busy: true, lines: [] });
     setError(undefined);
