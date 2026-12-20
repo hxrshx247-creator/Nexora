@@ -2,6 +2,7 @@
 import * as store from './storage';
 import * as svc from './services/core';
 import { AppError } from './errors';
+import { reportAndScrub } from './services/privacy';
 
 interface JiraIssueEvent {
   issue: { key: string; fields?: { project?: { key: string }; labels?: string[] } };
@@ -73,7 +74,10 @@ export async function dailyCheck(): Promise<void> {
 }
 
 /** Add-on 6: the weekly reliability digest page. */
+/** Weekly: personal data report (always, so a digest failure never skips it), then the digest. */
 export async function weeklyDigest(): Promise<void> {
+  const p = await reportAndScrub();
+  console.log(`Privacy: reported ${p.reported} account(s), ${p.closed} closed, ${p.scrubbed} record(s) scrubbed`);
   if (!(await configOrSkip())) return;
   const r = await svc.publishDigest();
   console.log(r ? `Digest ${r.created ? 'created' : 'updated'}: ${r.url}` : 'Digest is turned off');

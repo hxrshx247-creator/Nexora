@@ -37,6 +37,10 @@ const issueLinks: [string, string][] = [];
 const digestPages = new Map<string, { id: string; title: string; storage: string; version: number }>();
 const deployments: { id: number; sha: string; state: string; created_at: string }[] = [];
 const ancestry = new Map<string, string[]>(); // deployed sha -> shas it contains
+const userDenied = new Set<string>(); // issue or project keys the calling user cannot open
+const appBlocked = { on: false };
+const closedAccounts = new Set<string>(); // accounts the privacy API reports as closed
+const reportedAccounts: { accountId: string; updatedAt: string }[][] = []; // Forge blocks asApp for MCP-invoked actions
 let clock = Date.parse('2026-03-01T00:00:00Z');
 
 function makeIssue(key: string, f: Partial<Issue>) {
@@ -119,9 +123,21 @@ function confluenceHandler(path: string, init?: { method?: string; body?: string
 
 vi.mock('@forge/api', () => {
   const route = (s: TemplateStringsArray, ...v: unknown[]) => s.reduce((a, p, i) => a + p + (i < v.length ? String(v[i]) : ''), '');
-  const asApp = () => ({
-    requestJira: async (path: string, init?: any) => jiraHandler(path, init),
-    requestConfluence: async (path: string, init?: any) => confluenceHandler(path, init),
+  const asApp = () => {
+    if (appBlocked.on) throw new Error('asApp is not allowed for MCP-invoked actions');
+    return {
+      requestJira: async (path: string, init?: any) => jiraHandler(path, init),
+      requestConfluence: async (path: string, init?: any) => confluenceHandler(path, init),
+    };
+  };
+  const asUser = () => ({
+    requestJira: async (path: string) => {
+      const m = path.match(/^\/rest\/api\/3\/(?:issue|project)\/([A-Z0-9_-]+)/);
+      const key = m?.[1] ?? '';
+      if (userDenied.has(key) || userDenied.has(key.split('-')[0]!)) return notFound();
+      if (path.startsWith('/rest/api/3/project/')) return ok({ key });
+      return issues.has(key) ? ok({ key }) : notFound();
+    },
   });
   const fetch = async (url: string) => {
     let m: RegExpMatchArray | null;
@@ -137,7 +153,13 @@ vi.mock('@forge/api', () => {
     }
     return notFound();
   };
-  return { default: { asApp, fetch }, asApp, route, fetch };
+  const privacy = {
+    reportPersonalData: async (accounts: { accountId: string; updatedAt: string }[]) => {
+      reportedAccounts.push(accounts);
+      return accounts.filter((a) => closedAccounts.has(a.accountId)).map((a) => ({ accountId: a.accountId, status: 'closed' }));
+    },
+  };
+  return { default: { asApp, asUser, fetch }, asApp, asUser, route, fetch, privacy };
 });
 
 const flowSeed = async () => {
@@ -173,6 +195,7 @@ const flowSeed = async () => {
 beforeEach(() => {
   db.clear(); issues.clear(); remoteLinks.clear(); pages.clear(); prs.clear(); comments.length = 0;
   issueLinks.length = 0; digestPages.clear(); deployments.length = 0; ancestry.clear();
+  userDenied.clear(); appBlocked.on = false; closedAccounts.clear(); reportedAccounts.length = 0;
   vi.setSystemTime(new Date('2026-12-21T10:00:00Z'));
 });
 
@@ -407,5 +430,76 @@ describe('add-ons against the fake site', () => {
     expect((await call('saveConfig', { ...DEFAULT_CONFIG, escalationAccountIds: ['<script>'] })).error.message).toContain('escalationAccountIds');
     const ok = await call('saveConfig', { ...DEFAULT_CONFIG, escalationByService: { ' Payments-API ': ['557058:abc-123'] }, semanticMatching: true });
     expect(ok.data).toMatchObject({ escalationByService: { 'payments-api': ['557058:abc-123'] }, semanticMatching: true, digestEnabled: true });
+  });
+});
+
+describe('MCP tools (add-on 10)', () => {
+  const ready = async () => {
+    await flowSeed();
+    const core = await import('../src/backend/services/core');
+    await core.syncAll();
+    makeIssue('INC-7', { summary: DEMO_INCIDENT.summary, description: adf(DEMO_INCIDENT.description), components: DEMO_INCIDENT.services.map((name) => ({ name })), labels: [...DEMO_INCIDENT.symptoms, 'sev2'] });
+    await core.ingestIncident('INC-7');
+    appBlocked.on = true; // from here on, any asApp call fails like it does on the platform
+    return import('../src/backend/mcp');
+  };
+
+  it('answer as text without calling Jira as the app', async () => {
+    const mcp = await ready();
+    const similar = await mcp.mcpFindSimilar({ issueKey: 'inc-7' });
+    expect(similar).toContain('INC-7 looks like 1 past incident');
+    expect(similar).toContain('[INC-3](https://shopline.atlassian.net/browse/INC-3)');
+    expect(similar).toContain('ENG-41');
+    const status = await mcp.mcpFixStatus({ issueKey: 'INC-3' });
+    expect(status).toMatch(/0 of 2 fixes are verified/);
+    expect(status.indexOf('ENG-41')).toBeLessThan(status.indexOf('ENG-42'));
+    expect(status).toContain('Done in Jira, but no merged PR');
+    const open = await mcp.mcpUnverifiedFixes({ service: 'payments-api' });
+    expect(open).toMatch(/^2 fixes have no evidence of shipping for payments-api/);
+    const trends = await mcp.mcpTrends({ months: 12 });
+    expect(trends).toContain('| payments-api |');
+    const drafts = await mcp.mcpDraftActions({ issueKey: 'INC-7' });
+    expect(drafts).toMatch(/^Suggested action items for INC-7. Nothing was created/);
+  });
+
+  it('show only what the caller can open in Jira', async () => {
+    const mcp = await ready();
+    userDenied.add('INC-3');
+    expect(await mcp.mcpFindSimilar({ issueKey: 'INC-7' })).toMatch(/No past incident looks like INC-7.*1 more match is in issues you can't open/);
+    expect(await mcp.mcpFixStatus({ issueKey: 'INC-3' })).toBe("I can't find INC-3, or you don't have access to it in Jira.");
+    userDenied.clear();
+    userDenied.add('ENG-41');
+    const status = await mcp.mcpFixStatus({ issueKey: 'INC-3' });
+    expect(status).not.toContain('ENG-41');
+    expect(status).toContain("1 more fix is in issues you can't open.");
+    userDenied.add('ENG');
+    expect(await mcp.mcpUnverifiedFixes({})).toBe("You don't have access to the ENG project in Jira.");
+  });
+
+  it('explain bad input and untracked incidents', async () => {
+    const mcp = await ready();
+    expect(await mcp.mcpFixStatus({ issueKey: 'hello' })).toBe('Give me an incident key, such as INC-3.');
+    makeIssue('INC-99', { summary: 'New one' });
+    expect(await mcp.mcpFindSimilar({ issueKey: 'INC-99' })).toMatch(/^Nexora has not tracked INC-99 yet/);
+  });
+});
+
+describe('personal data (Marketplace privacy rules)', () => {
+  it('reports stored accounts weekly and scrubs closed ones', async () => {
+    await flowSeed();
+    const core = await import('../src/backend/services/core');
+    const storage = await import('../src/backend/storage');
+    await core.syncAll();
+    const cfg = (await storage.getConfig())!;
+    await storage.setConfig({ ...cfg, escalationAccountIds: ['acc-manager', 'acc-gone'], escalationByService: { 'payments-api': ['acc-gone'] } });
+    closedAccounts.add('acc-priya').add('acc-gone');
+    const { weeklyDigest } = await import('../src/backend/triggers');
+    await weeklyDigest();
+    expect(reportedAccounts[0]!.map((a) => a.accountId).sort()).toEqual(['acc-gone', 'acc-manager', 'acc-priya']);
+    const actions = await storage.listActionsStored();
+    expect(actions.every((a) => !a.ownerAccountId && !a.ownerName)).toBe(true);
+    const after = (await storage.getConfig())!;
+    expect(after.escalationAccountIds).toEqual(['acc-manager']);
+    expect(after.escalationByService).toEqual({});
   });
 });

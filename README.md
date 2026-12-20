@@ -44,6 +44,7 @@ All of these run in the backend today. None has a screen yet; the resolvers and 
 | 7 | More incident sources | A web trigger turns PagerDuty, Opsgenie, incident.io or plain JSON into a Jira incident (once per external id), then matches and alerts. | `webhook.ts`, `services/sources.ts` |
 | 8 | Trends and scorecards | Incidents and recurrences by month; per service: completion, on-time, verification, fixes at risk, fixes that did not hold. | `services/trends.ts`, `getTrends` resolver, Rovo `get-reliability-trends` |
 | 9 | Action item drafting | Suggests fixes from the root cause (pool, cert, credentials, capacity, retries, deploys and more), skips ones an existing fix covers, suggests an owner and a due date by severity. Nothing is created until an engineer approves. | `services/drafts.ts`, `draftActionItems` / `createActionItems` resolvers, Rovo `draft-action-items` |
+| 10 | MCP server and Marketplace readiness | A `rovo:mcp` module exposes five tools (find similar incidents, fix status, unverified fixes, trends, draft fixes) to Claude, Cursor or any MCP client. They answer as the caller: only issues the caller can open in Jira, from Nexora's stored records, as Markdown. A weekly personal data report scrubs closed accounts. Listing material is in `docs/marketplace-listing.md`. | `mcp.ts`, `services/privacy.ts` |
 
 New resolvers: `getTrends { months? }`, `draftActionItems { issueKey }`, `createActionItems { issueKey, drafts }`,
 `publishDigest {}`, and `listActionItems { ineffective: true }`. New settings (all optional): `semanticMatching`,
@@ -58,6 +59,11 @@ New resolvers: `getTrends { months? }`, `draftActionItems { issueKey }`, `create
   name (Opsgenie: a `service:<name>` tag), other tags become symptoms.
 - **Escalation (5):** add Atlassian account ids to `escalationAccountIds` or `escalationByService` in the settings.
 - **Smarter matching (4):** set `semanticMatching` to true and `matchThreshold` to 0.55.
+- **MCP server (10):** needs Forge CLI 13.3 or later and Rovo on the site. After deploy and install, a site admin turns
+  on external access under Atlassian Administration > Apps > Sites > your site > Connected apps > Nexora. The endpoint is
+  `https://mcp.atlassian.com/forge/<app id>` (the UUID part of `app.id`). In Claude Code:
+  `claude mcp add --transport http nexora https://mcp.atlassian.com/forge/<app id>`, then `/mcp` to sign in.
+  Rovo MCP is in preview. From 5 Jan 2027, deploying a `rovo:mcp` app also needs `app.rovo` metadata in the manifest (not in the schema yet).
 
 ## Setup on Windows
 

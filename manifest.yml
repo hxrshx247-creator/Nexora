@@ -103,6 +103,16 @@ modules:
         - get-reliability-trends
         - draft-action-items
 
+  rovo:mcp:
+    - key: nexora-mcp
+      name: Nexora
+      tools:
+        - nexora-find-similar-incidents
+        - nexora-get-fix-status
+        - nexora-list-unverified-fixes
+        - nexora-get-reliability-trends
+        - nexora-draft-action-items
+
   action:
     - key: find-similar-incidents
       name: Find similar incidents
@@ -166,6 +176,70 @@ modules:
           required: true
           description: The Jira key of the incident, for example INC-7.
 
+    # ---- MCP tools (add-on 10). Same questions as the agent's actions, but answered as the
+    # caller: Forge blocks asApp for MCP calls, so these read Nexora's stored records and use
+    # asUser to show only issues the caller can open. They return Markdown text.
+    - key: nexora-find-similar-incidents
+      name: Nexora find similar incidents
+      function: mcp-find-similar
+      actionVerb: GET
+      description: Has this incident happened before? Lists past incidents that look like it, with the score, the reasons and the fixes from then that never got verified.
+      inputs:
+        issueKey:
+          title: Incident key
+          type: string
+          required: true
+          description: The Jira key of the incident, for example INC-7.
+    - key: nexora-get-fix-status
+      name: Nexora get fix status
+      function: mcp-fix-status
+      actionVerb: GET
+      description: Did we fix it? Shows each postmortem fix of an incident on the evidence ladder (open, overdue, closed without evidence, merged, released, verified) with the evidence.
+      inputs:
+        issueKey:
+          title: Incident key
+          type: string
+          required: true
+          description: The Jira key of the past incident, for example INC-3.
+    - key: nexora-list-unverified-fixes
+      name: Nexora list unverified fixes
+      function: mcp-unverified
+      actionVerb: GET
+      description: Lists postmortem fixes with no evidence they shipped, riskiest first, and verified fixes whose failure came back. Optionally for one service.
+      inputs:
+        service:
+          title: Service
+          type: string
+          required: false
+          description: A service (Jira component) such as payments-api. Leave empty for all services.
+    - key: nexora-get-reliability-trends
+      name: Nexora get reliability trends
+      function: mcp-trends
+      actionVerb: GET
+      description: Incidents and recurrences by month, and a scorecard per service for completion, on-time, verification, fixes at risk and fixes that did not hold.
+      inputs:
+        months:
+          title: Months
+          type: integer
+          required: false
+          description: How many months back to look, 1 to 24. Defaults to 6.
+        service:
+          title: Service
+          type: string
+          required: false
+          description: Only this service's scorecard, for example payments-api.
+    - key: nexora-draft-action-items
+      name: Nexora draft action items
+      function: mcp-drafts
+      actionVerb: GET
+      description: Suggests postmortem action items for an incident from its root cause, with an owner and due date. Creates nothing.
+      inputs:
+        issueKey:
+          title: Incident key
+          type: string
+          required: true
+          description: The Jira key of the incident, for example INC-7.
+
   function:
     - key: resolver
       handler: index.resolver
@@ -191,6 +265,16 @@ modules:
       handler: index.weeklyDigest
     - key: incident-webhook
       handler: index.incidentWebhook
+    - key: mcp-find-similar
+      handler: index.mcpFindSimilar
+    - key: mcp-fix-status
+      handler: index.mcpFixStatus
+    - key: mcp-unverified
+      handler: index.mcpUnverifiedFixes
+    - key: mcp-trends
+      handler: index.mcpTrends
+    - key: mcp-drafts
+      handler: index.mcpDraftActions
 
 resources:
   # One Custom UI bundle for all three screens; it picks the screen from the module key.
