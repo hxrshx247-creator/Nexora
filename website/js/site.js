@@ -221,11 +221,15 @@
   }
   btn.addEventListener('click', function () { setStar(btn.getAttribute('aria-expanded') !== 'true'); });
   star.addEventListener('keydown', function (e) { if (e.key === 'Escape' && star.classList.contains('is-open')) { setStar(false); btn.focus(); } });
-  /* the star unveils itself once it scrolls into view (the button still toggles it) */
+  /* the star follows the scroll: it unveils as its section comes into view and
+     conceals again when you scroll back up above it */
   if ('IntersectionObserver' in window && !reduce) {
-    var sio = new IntersectionObserver(function (es) {
-      es.forEach(function (e) { if (e.isIntersecting) { setTimeout(function () { setStar(true); }, 350); sio.disconnect(); } });
-    }, { threshold: 0.6 });
-    sio.observe(star);
+    new IntersectionObserver(function (es) {
+      es.forEach(function (e) {
+        var open = star.classList.contains('is-open');
+        if (e.intersectionRatio >= 0.5 && !open) setStar(true);
+        else if (e.intersectionRatio < 0.2 && e.boundingClientRect.top > 0 && open) setStar(false);
+      });
+    }, { threshold: [0, 0.2, 0.5] }).observe(star);
   } else setStar(true);
 })();

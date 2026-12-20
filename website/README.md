@@ -48,7 +48,7 @@ All strokes render at 1.5px whatever the SVG's scale (`vector-effect: non-scalin
 | `js/site.js` | Hero thread intro, the reveal, How-it-works thread, dashboard charts, the ENG-41 star |
 | `js/atmosphere.js` | The site-wide cursor light, panel edge light and node glow |
 | `assets/img/mark.svg` | Favicon: the loop mark |
-| `assets/fonts/` | Unbounded, Instrument Sans, JetBrains Mono (all SIL Open Font License) |
+| `assets/fonts/` | Poiret One (display), Jost (body), JetBrains Mono (labels), all SIL Open Font License |
 
 ## Behaviour
 

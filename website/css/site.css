@@ -3,11 +3,11 @@
    Rule: the Recurrence Trace thread is the identity. If it isn't the thread
    or product evidence, it needs a reason to exist.
    Palette: harsha's Nexora colour palette. Colour means status.
-   Type: Unbounded (display) · Instrument Sans (body) · JetBrains Mono (labels)
+   Type: Poiret One (display) · Jost (body) · JetBrains Mono (labels), all SIL OFL
    ============================================================ */
 
-@font-face { font-family: "Unbounded"; src: url("../assets/fonts/unbounded.woff2") format("woff2"); font-weight: 300 700; font-display: swap; }
-@font-face { font-family: "Instrument Sans"; src: url("../assets/fonts/instrument-sans.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
+@font-face { font-family: "Poiret One"; src: url("../assets/fonts/poiret-one.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Jost"; src: url("../assets/fonts/jost.woff2") format("woff2"); font-weight: 300 700; font-display: swap; }
 @font-face { font-family: "JetBrains Mono"; src: url("../assets/fonts/jetbrains-mono.woff2") format("woff2"); font-weight: 300 600; font-display: swap; }
 
 :root {
@@ -40,8 +40,8 @@
   --line: rgba(119, 115, 151, .34);   /* Muted Lavender / Shadow Violet hairlines, no white alpha */
   --line-2: rgba(140, 136, 175, .5);
 
-  --f-display: "Unbounded", "Arial Black", sans-serif;
-  --f-body: "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
+  --f-display: "Poiret One", "Jost", sans-serif;
+  --f-body: "Jost", ui-sans-serif, system-ui, sans-serif;
   --f-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
 
   /* type scale: display · title · lead · body · small · label */
@@ -666,3 +666,16 @@ html:not(.has-light) .sheet::after, html:not(.has-light) .ftile::after, html:not
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }
 }
+
+/* ============================================================
+   TYPE · monoline geometric display (Poiret One) on a geometric sans (Jost)
+   Poiret One has one weight, so headlines are never bolded; tracking opens
+   slightly instead of the tight setting the old face needed.
+   ============================================================ */
+.display, .section-title, .statement__title, .stage__title, .ftile__title, .close__title, .hero__title,
+.qv, .rate__n, .score__total strong, .ints strong, .nav__word { font-family: var(--f-display) !important; font-weight: 400 !important; letter-spacing: 0 !important; }
+.hero__title { letter-spacing: -.01em !important; line-height: .98; }
+.hero__title em { font-weight: 400 !important; }
+.section-title, .statement__title { line-height: 1.08; }
+.stage__title, .ftile__title { line-height: 1.12; }
+body { font-weight: 400; }
