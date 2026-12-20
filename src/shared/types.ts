@@ -40,6 +40,13 @@ export interface AppConfig {
   matchThreshold: number; // default 0.5, range 0..1
   prProvider: 'bitbucket' | 'github';
   prRepo: string; // 'workspace/repo' or 'owner/repo'
+  // ---- Add-on settings (all optional; defaults in DEFAULT_CONFIG) ----
+  semanticMatching?: boolean; // stemming, synonyms and rare-word weighting in the text factor
+  deploymentEnvironment?: string; // GitHub deployment environment that counts as Released, e.g. 'production'
+  escalationDays?: number; // days a risky fix may sit after its nudge before escalation
+  escalationAccountIds?: string[]; // Atlassian account ids to escalate to (e.g. engineering managers)
+  escalationByService?: Record<string, string[]>; // per-service escalation contacts, override the list above
+  digestEnabled?: boolean; // weekly reliability digest page in the postmortem space
 }
 
 export interface Incident {
@@ -64,6 +71,7 @@ export interface Postmortem {
   actionItemKeys: string[]; // Jira keys found on the page
   url: string;
   parsedAt: string;
+  parsedWith?: 'template' | 'freeform';
 }
 
 export interface PullRequestRef {
@@ -72,11 +80,21 @@ export interface PullRequestRef {
   number: number;
   state: 'OPEN' | 'MERGED' | 'DECLINED' | 'UNKNOWN';
   mergedAt?: string; // ISO date, set when state is MERGED
+  mergeCommitSha?: string; // GitHub only, used to find deployments
   url: string;
 }
 
+export interface DeploymentRef {
+  provider: 'github';
+  repo: string;
+  environment: string;
+  sha: string;
+  deployedAt: string; // ISO date of the successful deployment status
+  url?: string;
+}
+
 export interface Evidence {
-  kind: 'jira_status' | 'pr' | 'release' | 'verification_label';
+  kind: 'jira_status' | 'pr' | 'release' | 'verification_label' | 'deployment' | 'effectiveness';
   ok: boolean;
   detail: string; // human sentence shown in the UI
   url?: string;
@@ -100,6 +118,11 @@ export interface ActionItem {
   url: string;
   lastCheckedAt: string;
   nudgedStage?: LadderStage; // set by dailyCheck so a nudge comment is never repeated
+  nudgedAt?: string; // when that nudge was posted
+  escalatedAt?: string; // set once the escalation comment is posted
+  resolvedAt?: string; // Jira resolution date, for on-time completion
+  deployment?: DeploymentRef; // a successful deployment that contains the merged fix
+  recurredIn?: string[]; // later incidents that matched this fix's incident after it was VERIFIED
 }
 
 export interface MatchReason {
@@ -115,6 +138,7 @@ export interface RecurrenceMatch {
   score: number; // 0..1, rounded to 2 dp
   reasons: MatchReason[];
   unresolvedActionKeys: string[]; // past actions not VERIFIED
+  ineffectiveFixKeys?: string[]; // past actions that were VERIFIED, yet the failure came back
   feedback: 'confirmed' | 'dismissed' | null;
   alertedAt?: string; // set once the Jira comment is posted
   createdAt: string;
@@ -127,7 +151,51 @@ export interface DashboardStats {
   completionRate: number; // done / all
   verificationRate: number; // VERIFIED / done
   topRecurringServices: { service: string; count: number }[];
+  ineffectiveFixCount?: number; // verified fixes whose failure came back
 }
+
+// ---- Add-on shapes ----
+
+export interface MonthTrend {
+  month: string; // 'YYYY-MM'
+  incidents: number;
+  recurrences: number; // incidents that month with a live match
+}
+
+export interface ServiceScorecard {
+  service: string;
+  incidents: number;
+  recurrences: number;
+  fixes: number;
+  completionRate: number; // done / all
+  onTimeRate: number | null; // done by due date / done with a due date; null when none had one
+  verificationRate: number; // VERIFIED / done
+  atRisk: number; // CLOSED_NO_EVIDENCE + OVERDUE
+  ineffectiveFixes: number;
+}
+
+export interface Trends {
+  months: MonthTrend[]; // oldest first
+  services: ServiceScorecard[]; // most incidents first
+  recurrenceRate: number; // incidents with a live match / all incidents
+}
+
+export interface DraftActionItem {
+  title: string;
+  why: string; // the root-cause words or rule it came from
+  suggestedOwnerAccountId?: string;
+  suggestedOwnerName?: string;
+  dueInDays: number;
+}
+
+export interface DigestResult {
+  pageId: string;
+  url: string;
+  title: string;
+  created: boolean; // false when this week's page was updated
+}
+
+export type IncidentSource = 'pagerduty' | 'opsgenie' | 'incidentio' | 'generic';
 
 // ---- Resolver envelope ----
 
@@ -159,4 +227,10 @@ export const DEFAULT_CONFIG: AppConfig = {
   matchThreshold: 0.5,
   prProvider: 'github',
   prRepo: '',
+  semanticMatching: false, // opt-in: it widens the text factor, so pair it with a 0.55 threshold
+  deploymentEnvironment: 'production',
+  escalationDays: 7,
+  escalationAccountIds: [],
+  escalationByService: {},
+  digestEnabled: true,
 };

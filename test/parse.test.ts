@@ -20,6 +20,7 @@ describe('postmortem parser', () => {
       services: ['payments-api', 'checkout-web'],
       rootCause: 'DB connection pool exhausted under peak load & no alert.',
       actionItemKeys: ['ENG-41', 'ENG-42'],
+      parsedWith: 'template',
     });
   });
   it('accepts a plain-text incident key', () => {
@@ -49,5 +50,40 @@ describe('ADF', () => {
     ] };
     expect(adfToText(doc)).toContain('https://github.com/a/b/pull/1');
     expect(adfToText(doc).trim().split('\n')).toHaveLength(2);
+  });
+});
+
+describe('free-form postmortems (add-on)', () => {
+  const free = `
+<p>On 3 March checkout broke for 25 minutes. See INC-3 for the timeline.</p>
+<p>Affected services: payments-api, checkout-web</p>
+<h2>What went wrong</h2>
+<p>The DB connection pool was exhausted under peak load. Nobody was paged for 10 minutes.</p>
+<h2>Follow-ups</h2>
+<ul><li><a href="https://x.atlassian.net/browse/ENG-41">ENG-41</a></li><li>ENG-42 load test</li></ul>`;
+
+  it('reads incident, services, root cause and actions without the template', () => {
+    expect(parsePostmortemStorage(free, 'ENG', { incidentProjectKey: 'INC', title: 'Checkout outage review' })).toEqual({
+      incidentKey: 'INC-3',
+      services: ['payments-api', 'checkout-web'],
+      rootCause: 'The DB connection pool was exhausted under peak load.',
+      actionItemKeys: ['ENG-41', 'ENG-42'],
+      parsedWith: 'freeform',
+    });
+  });
+  it('prefers the key in the title, and finds a "caused by" sentence with no heading', () => {
+    const p = '<p>Mentions INC-2 in passing.</p><p>Logins failed. It was caused by an expired certificate. More text.</p>';
+    expect(parsePostmortemStorage(p, 'ENG', { incidentProjectKey: 'INC', title: 'INC-1 review' })).toMatchObject({
+      incidentKey: 'INC-1',
+      rootCause: 'It was caused by an expired certificate.',
+      services: [],
+    });
+  });
+  it('still needs an incident key', () => {
+    expect(parsePostmortemStorage('<p>Root cause: bad deploy.</p>', 'ENG', { incidentProjectKey: 'INC' })).toBeNull();
+  });
+  it('treats a bold-only paragraph as a heading', () => {
+    const p = '<p>INC-5</p><p><strong>Root cause</strong></p><p>SMTP credentials expired. Renewal had no owner.</p>';
+    expect(parsePostmortemStorage(p, 'ENG', { incidentProjectKey: 'INC' })?.rootCause).toBe('SMTP credentials expired.');
   });
 });

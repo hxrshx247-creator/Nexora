@@ -8,7 +8,8 @@ export const VERIFIED_LABEL = 'verified';
 export type LadderInput = Pick<
   ActionItem,
   'key' | 'dueDate' | 'jiraStatus' | 'isDone' | 'labels' | 'prs' | 'fixVersion' | 'url'
->;
+> &
+  Partial<Pick<ActionItem, 'deployment' | 'recurredIn'>>;
 
 export function computeLadder(a: LadderInput, now: string): { stage: LadderStage; evidence: Evidence[] } {
   const checkedAt = now;
@@ -34,18 +35,31 @@ export function computeLadder(a: LadderInput, now: string): { stage: LadderStage
   evidence.push(prEvidence(a.prs, merged, checkedAt));
   if (merged.length === 0) return { stage: 'CLOSED_NO_EVIDENCE', evidence };
 
+  // Released = a released Jira fix version, or (add-on 2) a successful deployment that contains the merge.
   const fv = a.fixVersion;
-  evidence.push({
-    kind: 'release',
-    ok: !!fv?.released,
-    detail: !fv
-      ? 'No fix version set, so there is no sign it was released'
-      : fv.released
-        ? `Shipped in release ${fv.name}`
-        : `Fix version ${fv.name} is not released yet`,
-    checkedAt,
-  });
-  if (!fv?.released) return { stage: 'MERGED', evidence };
+  const dep = a.deployment;
+  if (dep) {
+    evidence.push({
+      kind: 'deployment',
+      ok: true,
+      detail: `Deployed to ${dep.environment} on ${formatDay(dep.deployedAt)}`,
+      url: dep.url,
+      checkedAt,
+    });
+  }
+  if (fv || !dep) {
+    evidence.push({
+      kind: 'release',
+      ok: !!fv?.released,
+      detail: !fv
+        ? 'No fix version or deployment found, so there is no sign it was released'
+        : fv.released
+          ? `Shipped in release ${fv.name}`
+          : `Fix version ${fv.name} is not released yet`,
+      checkedAt,
+    });
+  }
+  if (!fv?.released && !dep) return { stage: 'MERGED', evidence };
 
   const verified = a.labels.map((l) => l.toLowerCase()).includes(VERIFIED_LABEL);
   evidence.push({
@@ -54,7 +68,21 @@ export function computeLadder(a: LadderInput, now: string): { stage: LadderStage
     detail: verified ? 'Verified in production (label "verified")' : 'Released, but nobody has verified the fix yet',
     checkedAt,
   });
+  // Add-on 1: a verified fix whose failure came back is still VERIFIED, but flagged.
+  if (verified && a.recurredIn?.length) {
+    evidence.push({
+      kind: 'effectiveness',
+      ok: false,
+      detail: `Verified, but ${a.recurredIn.join(', ')} looks like the same failure coming back, so the fix may not work`,
+      checkedAt,
+    });
+  }
   return { stage: verified ? 'VERIFIED' : 'RELEASED', evidence };
+}
+
+/** Add-on 1: a verified fix whose failure came back. */
+export function isIneffective(a: Pick<ActionItem, 'stage' | 'recurredIn'>): boolean {
+  return a.stage === 'VERIFIED' && !!a.recurredIn?.length;
 }
 
 function prEvidence(all: PullRequestRef[], merged: PullRequestRef[], checkedAt: string): Evidence {

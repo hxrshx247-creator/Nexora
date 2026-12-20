@@ -4,7 +4,7 @@ import type { ActionItem } from '../shared/types';
 import * as store from './storage';
 import * as svc from './services/core';
 import { AppError } from './errors';
-import { stagePhrase } from './services/ladder';
+import { isIneffective, stagePhrase } from './services/ladder';
 import { sortByRisk } from './services/stats';
 
 interface RovoRequest {
@@ -23,6 +23,7 @@ function action(a: ActionItem) {
     stage: a.stage,
     status: stagePhrase(a),
     verified: a.stage === 'VERIFIED',
+    fixDidNotHold: isIneffective(a), // verified, yet the failure came back
     evidence: a.evidence.map((e) => e.detail),
     url: a.url,
   };
@@ -84,5 +85,33 @@ export const listUnverifiedFixes = (payload: RovoRequest) =>
     const risky = (await store.listActionsStored()).filter(
       (a) => ['CLOSED_NO_EVIDENCE', 'OVERDUE', 'OPEN'].includes(a.stage) && (!keys || keys.has(a.incidentKey)),
     );
-    return { service: service ?? 'all services', count: risky.length, fixes: sortByRisk(risky).map(action) };
+    const ineffective = (await store.listActionsStored()).filter(
+      (a) => isIneffective(a) && (!keys || keys.has(a.incidentKey)),
+    );
+    return {
+      service: service ?? 'all services',
+      count: risky.length,
+      fixes: sortByRisk(risky).map(action),
+      verifiedButCameBack: ineffective.map(action),
+    };
+  });
+
+export const getReliabilityTrends = (payload: RovoRequest & { months?: number | string }) =>
+  guard(async () => {
+    const months = Math.min(24, Math.max(1, Number(payload.months) || 6));
+    const t = await svc.getTrends(months);
+    const service = payload.service?.trim().toLowerCase();
+    return { ...t, services: service ? t.services.filter((s) => s.service === service) : t.services };
+  });
+
+export const draftActionItems = (payload: RovoRequest) =>
+  guard(async () => {
+    const key = keyFrom(payload);
+    if (!key) throw new AppError('INVALID_INPUT', 'Give me an incident key, such as INC-7.');
+    const drafts = await svc.draftActionItems(key);
+    return {
+      incident: key,
+      note: 'These are suggestions only. Nothing was created. An engineer approves them in the Nexora panel.',
+      drafts,
+    };
   });

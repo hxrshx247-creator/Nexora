@@ -26,8 +26,38 @@ Built for Codegeist 2026 (Apps for Software Teams; bonus targets Best Agents and
 | `scripts/seed.ts` | Fills a site with the demo data through the REST APIs |
 | `ui/` | Custom UI (React + Vite): incident panel, reliability dashboard and settings, one bundle for all three |
 | `src/frontend/mocks.ts` | Mock resolvers built from the seed data, so the UI runs in a plain browser |
-| `test/` | 43 tests, including a full flow against a fake site |
+| `test/` | 76 tests, including the full flow and every add-on against a fake Jira, Confluence and GitHub |
 | `website/` | The public Nexora website: static HTML, CSS and JS, separate from the Forge app ([its README](website/README.md)) |
+
+## Add-on features (backend)
+
+All of these run in the backend today. None has a screen yet; the resolvers and Rovo actions below are ready for the UI.
+
+| # | Feature | How it works | Where |
+| --- | --- | --- | --- |
+| 1 | Fix effectiveness | When a new incident matches a past one whose fixes were **Verified**, those fixes are flagged: the failure came back, so the fix itself is in question. The recurrence comment says so, the fix gets an evidence row, and the dashboard counts it. Dismissing the match removes the flag. | `services/core.ts` (`syncRecurrences`), `ladder.ts` |
+| 2 | Deployments as evidence | A merged GitHub PR whose merge commit reached a successful deployment in `deploymentEnvironment` (default `production`) counts as **Released**, even without a Jira release. | `clients/github.ts` (`findDeployment`) |
+| 3 | Free-form postmortems | Pages that don't use the template table are still read: incident key from the title or body, root cause from a "Root cause" / "What went wrong" heading or a "caused by" sentence, services from a "Services:" line. No AI, so it is predictable. | `services/parse.ts` (`parseFreeform`) |
+| 4 | Smarter matching (opt-in) | Stemming, incident-language synonyms (db = database = postgres) and rare-word weighting (TF-IDF) in the text factor. Turn on `semanticMatching` and use a 0.55 threshold. | `lib/semantic.ts` |
+| 5 | Escalation | A fix still overdue or closed without evidence `escalationDays` (default 7) after its owner was nudged is escalated once, to `escalationByService[service]` or `escalationAccountIds`. | `services/escalation.ts`, daily check |
+| 6 | Weekly digest | Every week a page "Nexora reliability digest — week of …" is written in the postmortem space: new recurrences, fixes at risk, fixes that did not hold, stage counts. | `services/digest.ts`, `weeklyDigest` trigger, `publishDigest` resolver |
+| 7 | More incident sources | A web trigger turns PagerDuty, Opsgenie, incident.io or plain JSON into a Jira incident (once per external id), then matches and alerts. | `webhook.ts`, `services/sources.ts` |
+| 8 | Trends and scorecards | Incidents and recurrences by month; per service: completion, on-time, verification, fixes at risk, fixes that did not hold. | `services/trends.ts`, `getTrends` resolver, Rovo `get-reliability-trends` |
+| 9 | Action item drafting | Suggests fixes from the root cause (pool, cert, credentials, capacity, retries, deploys and more), skips ones an existing fix covers, suggests an owner and a due date by severity. Nothing is created until an engineer approves. | `services/drafts.ts`, `draftActionItems` / `createActionItems` resolvers, Rovo `draft-action-items` |
+
+New resolvers: `getTrends { months? }`, `draftActionItems { issueKey }`, `createActionItems { issueKey, drafts }`,
+`publishDigest {}`, and `listActionItems { ineffective: true }`. New settings (all optional): `semanticMatching`,
+`deploymentEnvironment`, `escalationDays`, `escalationAccountIds`, `escalationByService`, `digestEnabled`.
+
+### Turning the add-ons on
+
+- **Deployments (2):** give the read-only GitHub token **Deployments: Read** and **Contents: Read** as well as Pull requests.
+- **Incident webhook (7):** `forge variables set --encrypt NEXORA_WEBHOOK_SECRET <a long random value>`, deploy, then
+  `forge webtrigger` prints the URL. Point PagerDuty (v3 webhook, `incident.triggered`), Opsgenie (outgoing webhook,
+  Create) or incident.io (`public_incident.incident_created_v2`) at `<url>?secret=<value>`. Components are matched by
+  name (Opsgenie: a `service:<name>` tag), other tags become symptoms.
+- **Escalation (5):** add Atlassian account ids to `escalationAccountIds` or `escalationByService` in the settings.
+- **Smarter matching (4):** set `semanticMatching` to true and `matchThreshold` to 0.55.
 
 ## Setup on Windows
 

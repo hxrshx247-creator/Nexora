@@ -51,3 +51,37 @@ export async function findLabelledPageIds(spaceKey: string, label: string): Prom
     start += 50;
   }
 }
+
+/** Add-on 6: create a page, or update it when one with the same title exists in the space. */
+export async function upsertPage(
+  spaceKey: string,
+  title: string,
+  storage: string,
+): Promise<{ id: string; url: string; created: boolean }> {
+  const spacesRes = await api.asApp().requestConfluence(route`/wiki/api/v2/spaces?keys=${spaceKey}`);
+  const spaces = await json<{ results: { id: string }[] }>(spacesRes, `find space ${spaceKey}`);
+  const spaceId = spaces.results[0]?.id;
+  if (!spaceId) throw new UpstreamError(`Confluence space ${spaceKey} was not found`, 404);
+
+  const findRes = await api.asApp().requestConfluence(route`/wiki/api/v2/spaces/${spaceId}/pages?title=${title}&limit=1`);
+  const existing = (await json<{ results: { id: string; version: { number: number } }[] }>(findRes, 'find page')).results[0];
+  const body = { representation: 'storage', value: storage };
+  const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
+  let page: { id: string; _links: { webui: string; base?: string } };
+  if (existing) {
+    const res = await api.asApp().requestConfluence(route`/wiki/api/v2/pages/${existing.id}`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ id: existing.id, status: 'current', title, body, version: { number: existing.version.number + 1, message: 'Nexora weekly digest' } }),
+    });
+    page = await json(res, 'update page');
+  } else {
+    const res = await api.asApp().requestConfluence(route`/wiki/api/v2/pages`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ spaceId, status: 'current', title, body }),
+    });
+    page = await json(res, 'create page');
+  }
+  return { id: page.id, url: `${page._links.base ?? ''}${page._links.webui}`, created: !existing };
+}

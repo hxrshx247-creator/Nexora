@@ -26,11 +26,24 @@ export function recurrenceCommentAdf(m: RecurrenceMatch, past: Incident | undefi
     ),
     para(strong('Why: '), text(why)),
   ];
+  const ineffective = actions.filter((a) => m.ineffectiveFixKeys?.includes(a.key));
   if (items.length) {
     body.push(para(text('Fixes from that incident that are not verified:')));
     body.push({ type: 'bulletList', content: items });
-  } else {
-    body.push(para(text('Every fix from that incident is verified, so this may be a new cause.')));
+  }
+  if (ineffective.length) {
+    body.push(para(text('These fixes were verified, yet the failure looks like it came back, so they may not have worked:')));
+    body.push({
+      type: 'bulletList',
+      content: ineffective.map((a) => {
+        const c: Node[] = [link(a.key, a.url), text(` ${a.title}`)];
+        if (a.ownerAccountId) c.push(text(' ('), mention(a.ownerAccountId, a.ownerName), text(')'));
+        return { type: 'listItem', content: [para(...c)] };
+      }),
+    });
+  }
+  if (!items.length && !ineffective.length) {
+    body.push(para(text('That incident has no tracked fixes, so this may be a new cause.')));
   }
   body.push(para(text('— Nexora', [{ type: 'em' }])));
   return { type: 'doc', version: 1, content: body };
@@ -46,6 +59,11 @@ export function recurrenceCommentText(m: RecurrenceMatch, actions: ActionItem[])
   if (unresolved.length) {
     lines.push('Fixes from that incident that are not verified:');
     for (const a of unresolved) lines.push(`${a.key} ${a.title} — ${stagePhrase(a)}${a.ownerName ? ` (@${a.ownerName})` : ''}`);
+  }
+  const ineffective = actions.filter((a) => m.ineffectiveFixKeys?.includes(a.key));
+  if (ineffective.length) {
+    lines.push('These fixes were verified, yet the failure looks like it came back, so they may not have worked:');
+    for (const a of ineffective) lines.push(`${a.key} ${a.title}${a.ownerName ? ` (@${a.ownerName})` : ''}`);
   }
   return lines.join('\n');
 }

@@ -25,6 +25,7 @@ export function computeStatsFrom(incidents: Incident[], actions: ActionItem[], m
       .map(([service, count]) => ({ service, count }))
       .sort((a, b) => b.count - a.count || a.service.localeCompare(b.service))
       .slice(0, 5),
+    ineffectiveFixCount: actions.filter((a) => a.stage === 'VERIFIED' && !!a.recurredIn?.length).length,
   };
 }
 

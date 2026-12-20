@@ -71,3 +71,10 @@ export async function dailyCheck(): Promise<void> {
   const r = await svc.dailyCheck();
   console.log(`Daily check: ${r.refreshed} refreshed, ${r.nudged} nudged`);
 }
+
+/** Add-on 6: the weekly reliability digest page. */
+export async function weeklyDigest(): Promise<void> {
+  if (!(await configOrSkip())) return;
+  const r = await svc.publishDigest();
+  console.log(r ? `Digest ${r.created ? 'created' : 'updated'}: ${r.url}` : 'Digest is turned off');
+}

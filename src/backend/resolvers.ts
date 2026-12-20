@@ -1,7 +1,7 @@
 // Custom UI resolvers. Every one returns the Result<T> envelope from the contract.
 import Resolver from '@forge/resolver';
-import type { AppConfig, IncidentView, LadderStage, Result } from '../shared/types';
-import { LADDER_STAGES } from '../shared/types';
+import type { AppConfig, DraftActionItem, IncidentView, LadderStage, Result } from '../shared/types';
+import { DEFAULT_CONFIG, LADDER_STAGES } from '../shared/types';
 import * as store from './storage';
 import * as svc from './services/core';
 import { AppError } from './errors';
@@ -49,7 +49,40 @@ export function validateConfig(p: Record<string, unknown>): AppConfig {
     matchThreshold: t,
     prProvider: p.prProvider,
     prRepo: repo,
+    ...validateAddOns(p),
   };
+}
+
+const ACCOUNT_ID = /^[\w:-]{6,128}$/;
+const idList = (v: unknown, field: string): string[] => {
+  if (v === undefined) return [];
+  if (!Array.isArray(v) || !v.every((x) => typeof x === 'string' && ACCOUNT_ID.test(x))) invalid(field);
+  return v as string[];
+};
+
+/** The optional add-on settings. Absent fields fall back to DEFAULT_CONFIG. */
+function validateAddOns(p: Record<string, unknown>): Partial<AppConfig> {
+  const out: Partial<AppConfig> = {
+    semanticMatching: p.semanticMatching === undefined ? DEFAULT_CONFIG.semanticMatching : p.semanticMatching === true,
+    digestEnabled: p.digestEnabled === undefined ? DEFAULT_CONFIG.digestEnabled : p.digestEnabled === true,
+    escalationAccountIds: idList(p.escalationAccountIds, 'escalationAccountIds'),
+    escalationByService: {},
+  };
+  const env = p.deploymentEnvironment === undefined ? DEFAULT_CONFIG.deploymentEnvironment : p.deploymentEnvironment;
+  if (typeof env !== 'string' || !/^[\w .-]{0,64}$/.test(env)) invalid('deploymentEnvironment');
+  out.deploymentEnvironment = env.trim();
+  const days = p.escalationDays === undefined ? DEFAULT_CONFIG.escalationDays : Number(p.escalationDays);
+  if (!Number.isInteger(days) || days! < 1 || days! > 90) invalid('escalationDays');
+  out.escalationDays = days;
+  if (p.escalationByService !== undefined) {
+    if (typeof p.escalationByService !== 'object' || p.escalationByService === null || Array.isArray(p.escalationByService)) {
+      invalid('escalationByService');
+    }
+    for (const [service, ids] of Object.entries(p.escalationByService as Record<string, unknown>)) {
+      out.escalationByService![service.trim().toLowerCase()] = idList(ids, `escalationByService.${service}`);
+    }
+  }
+  return out;
 }
 
 define('getConfig', false, async () => (await store.getConfig()) ?? null);
@@ -88,6 +121,7 @@ define('setMatchFeedback', true, async (p) => {
   if (i < 0) throw new AppError('NOT_FOUND', `No match between ${newKey} and ${pastKey}`);
   all[i] = { ...all[i]!, feedback: p.feedback as 'confirmed' | 'dismissed' };
   await store.putMatches(newKey, all);
+  await svc.syncRecurrences(newKey, all);
   return all[i];
 });
 
@@ -112,6 +146,7 @@ define('listActionItems', true, async (p) => {
   const service = typeof p.service === 'string' && p.service ? p.service.toLowerCase() : undefined;
   let items = await store.listActionsStored();
   if (stages?.length) items = items.filter((a) => stages.includes(a.stage));
+  if (p.ineffective === true) items = items.filter((a) => a.stage === 'VERIFIED' && !!a.recurredIn?.length);
   if (service) {
     const incidents = await store.listIncidentsStored();
     const keys = new Set(incidents.filter((i) => i.services.includes(service)).map((i) => i.key));
@@ -137,6 +172,29 @@ define('listIncidents', true, async (p) => {
 });
 
 define('getDashboardStats', true, () => svc.computeStats());
+
+// ---- Add-on resolvers ----
+
+define('getTrends', true, async (p) => {
+  const months = p.months === undefined ? 6 : Number(p.months);
+  if (!Number.isInteger(months) || months < 1 || months > 24) invalid('months');
+  return svc.getTrends(months);
+});
+
+define('draftActionItems', true, async (p) => svc.draftActionItems(str(p, 'issueKey')));
+
+define('createActionItems', true, async (p) => {
+  const issueKey = str(p, 'issueKey');
+  const drafts = Array.isArray(p.drafts) ? (p.drafts as DraftActionItem[]) : invalid('drafts');
+  if (!drafts.length || drafts.length > 10) invalid('drafts');
+  for (const d of drafts) {
+    if (typeof d?.title !== 'string' || !d.title.trim()) invalid('drafts.title');
+    if (!Number.isInteger(d.dueInDays) || d.dueInDays < 1 || d.dueInDays > 365) invalid('drafts.dueInDays');
+  }
+  return svc.createActionItems(issueKey, drafts);
+});
+
+define('publishDigest', true, async () => svc.publishDigest(true));
 
 define('syncAll', true, () => svc.syncAll());
 

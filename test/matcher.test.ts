@@ -80,3 +80,28 @@ describe('matcher rules', () => {
     expect(m.every((x) => x.unresolvedActionKeys.length === 0)).toBe(true);
   });
 });
+
+describe('semantic matching (add-on)', () => {
+  it('folds synonyms and stems onto one concept', async () => {
+    const { concepts, semanticCosine } = await import('../src/backend/lib/semantic');
+    expect(concepts('DB connections saturated')).toEqual(['database', 'connection', 'pool']);
+    expect(semanticCosine('database connection pool exhausted', 'db conns saturated')).toBeGreaterThan(0.9);
+    expect(cosine('database connection pool exhausted', 'db conns saturated')).toBe(0);
+  });
+  it('keeps the demo apart at the recommended 0.55 threshold', () => {
+    const all = [...seedIncidents(), demoIncident()];
+    const m = findMatches(demoIncident(), all, { threshold: 0.55, now: NOW, actionStage: stageOf, semantic: true });
+    expect(m.map((x) => x.pastIncidentKey)).toEqual(['INC-3']);
+    expect(m[0]!.score).toBeGreaterThan(0.9);
+    expect(m[0]!.reasons[2]!.detail).toMatch(/\(.*database.*\)/);
+    for (const n of seedIncidents()) {
+      expect(findMatches(n, seedIncidents(), { threshold: 0.55, now: NOW, actionStage: stageOf, semantic: true })).toEqual([]);
+    }
+  });
+  it('reports verified past fixes as ineffective when the failure recurs', () => {
+    const m = findMatches(demoIncident(), seedIncidents(), { threshold: 0.4, now: NOW, actionStage: stageOf });
+    const inc4 = m.find((x) => x.pastIncidentKey === 'INC-4')!;
+    expect(inc4.ineffectiveFixKeys).toEqual(['ENG-44']);
+    expect(inc4.unresolvedActionKeys).toEqual([]);
+  });
+});

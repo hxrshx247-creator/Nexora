@@ -33,6 +33,10 @@ const remoteLinks = new Map<string, string[]>();
 const pages = new Map<string, { title: string; storage: string; labels: string[] }>();
 const prs = new Map<number, { state: string; merged: boolean; merged_at: string | null }>();
 const comments: { key: string; body: any }[] = [];
+const issueLinks: [string, string][] = [];
+const digestPages = new Map<string, { id: string; title: string; storage: string; version: number }>();
+const deployments: { id: number; sha: string; state: string; created_at: string }[] = [];
+const ancestry = new Map<string, string[]>(); // deployed sha -> shas it contains
 let clock = Date.parse('2026-03-01T00:00:00Z');
 
 function makeIssue(key: string, f: Partial<Issue>) {
@@ -53,6 +57,24 @@ const notFound = () => ({ ok: false, status: 404, json: async () => ({}), text: 
 function jiraHandler(path: string, init?: { method?: string; body?: string }) {
   let m: RegExpMatchArray | null;
   if (path === '/rest/api/3/serverInfo') return ok({ baseUrl: SITE });
+  if ((m = path.match(/^\/rest\/api\/3\/project\/(\w+)\/components$/))) return ok(['payments-api', 'auth-service', 'notifications-worker'].map((name) => ({ name })));
+  if (path.match(/^\/rest\/api\/3\/issue\/createmeta\/\w+\/issuetypes$/)) return ok({ issueTypes: [{ id: '1', name: 'Task' }, { id: '2', name: 'Incident' }] });
+  if (path === '/rest/api/3/issueLink') {
+    const b = JSON.parse(init!.body!);
+    issueLinks.push([b.inwardIssue.key, b.outwardIssue.key]);
+    return ok({});
+  }
+  if (path === '/rest/api/3/issue' && init?.method === 'POST') {
+    const f = JSON.parse(init.body!).fields;
+    const project = f.project.key as string;
+    const n = Math.max(0, ...[...issues.keys()].filter((k) => k.startsWith(project + '-')).map((k) => Number(k.split('-')[1]))) + 1;
+    const key = `${project}-${n}`;
+    makeIssue(key, {
+      summary: f.summary, description: f.description, components: f.components ?? [], labels: f.labels ?? [], duedate: f.duedate ?? null,
+      assignee: f.assignee ? { accountId: f.assignee.accountId, displayName: 'Assigned' } : null,
+    });
+    return ok({ key });
+  }
   if ((m = path.match(/^\/rest\/api\/3\/issue\/([A-Z]+-\d+)\/remotelink$/))) return ok((remoteLinks.get(m[1]!) ?? []).map((url) => ({ object: { url } })));
   if ((m = path.match(/^\/rest\/api\/3\/issue\/([A-Z]+-\d+)\/comment$/))) {
     comments.push({ key: m[1]!, body: JSON.parse(init!.body!).body });
@@ -68,8 +90,24 @@ function jiraHandler(path: string, init?: { method?: string; body?: string }) {
   }
   throw new Error(`unhandled Jira ${path}`);
 }
-function confluenceHandler(path: string) {
+function confluenceHandler(path: string, init?: { method?: string; body?: string }) {
   let m: RegExpMatchArray | null;
+  if (path === '/wiki/api/v2/spaces?keys=SRE') return ok({ results: [{ id: '9' }] });
+  if ((m = path.match(/^\/wiki\/api\/v2\/spaces\/9\/pages\?title=(.+)&limit=1$/))) {
+    const hit = [...digestPages.values()].find((p) => p.title === m![1]);
+    return ok({ results: hit ? [{ id: hit.id, version: { number: hit.version } }] : [] });
+  }
+  if (path === '/wiki/api/v2/pages' && init?.method === 'POST') {
+    const b = JSON.parse(init.body!);
+    const id = String(5000 + digestPages.size);
+    digestPages.set(id, { id, title: b.title, storage: b.body.value, version: 1 });
+    return ok({ id, _links: { webui: `/spaces/SRE/pages/${id}`, base: `${SITE}/wiki` } });
+  }
+  if ((m = path.match(/^\/wiki\/api\/v2\/pages\/(\d+)$/)) && init?.method === 'PUT') {
+    const b = JSON.parse(init.body!);
+    digestPages.set(m[1]!, { id: m[1]!, title: b.title, storage: b.body.value, version: b.version.number });
+    return ok({ id: m[1], _links: { webui: `/spaces/SRE/pages/${m[1]}`, base: `${SITE}/wiki` } });
+  }
   if ((m = path.match(/^\/wiki\/api\/v2\/pages\/(\d+)/))) {
     const p = pages.get(m[1]!)!;
     return ok({ id: m[1], title: p.title, spaceId: '9', body: { storage: { value: p.storage } }, labels: { results: p.labels.map((name) => ({ name })) }, _links: { webui: `/spaces/SRE/pages/${m[1]}`, base: `${SITE}/wiki` } });
@@ -83,11 +121,21 @@ vi.mock('@forge/api', () => {
   const route = (s: TemplateStringsArray, ...v: unknown[]) => s.reduce((a, p, i) => a + p + (i < v.length ? String(v[i]) : ''), '');
   const asApp = () => ({
     requestJira: async (path: string, init?: any) => jiraHandler(path, init),
-    requestConfluence: async (path: string) => confluenceHandler(path),
+    requestConfluence: async (path: string, init?: any) => confluenceHandler(path, init),
   });
   const fetch = async (url: string) => {
-    const n = Number(url.match(/pulls\/(\d+)$/)![1]);
-    return prs.has(n) ? ok(prs.get(n)) : notFound();
+    let m: RegExpMatchArray | null;
+    if ((m = url.match(/pulls\/(\d+)$/))) return prs.has(Number(m[1])) ? ok(prs.get(Number(m[1]))) : notFound();
+    if (url.includes('/deployments?')) return ok([...deployments].reverse().map((d) => ({ id: d.id, sha: d.sha, environment: 'production' })));
+    if ((m = url.match(/deployments\/(\d+)\/statuses/))) {
+      const d = deployments.find((x) => x.id === Number(m![1]))!;
+      return ok([{ state: d.state, created_at: d.created_at, environment_url: 'https://shop.example' }]);
+    }
+    if ((m = url.match(/compare\/(\w+)\.\.\.(\w+)$/))) {
+      const [fix, deployed] = [m[1]!, m[2]!];
+      return ok({ status: fix === deployed ? 'identical' : (ancestry.get(deployed) ?? []).includes(fix) ? 'ahead' : 'diverged' });
+    }
+    return notFound();
   };
   return { default: { asApp, fetch }, asApp, route, fetch };
 });
@@ -124,6 +172,7 @@ const flowSeed = async () => {
 
 beforeEach(() => {
   db.clear(); issues.clear(); remoteLinks.clear(); pages.clear(); prs.clear(); comments.length = 0;
+  issueLinks.length = 0; digestPages.clear(); deployments.length = 0; ancestry.clear();
   vi.setSystemTime(new Date('2026-12-21T10:00:00Z'));
 });
 
@@ -175,7 +224,7 @@ describe('full flow', () => {
     await flowSeed();
     const core = await import('../src/backend/services/core');
     await core.syncAll();
-    expect(await core.dailyCheck()).toEqual({ refreshed: 8, nudged: 4 });
+    expect(await core.dailyCheck()).toEqual({ refreshed: 8, nudged: 4, escalated: 0 });
     expect(comments.map((c) => c.key).sort()).toEqual(['ENG-41', 'ENG-42', 'ENG-47', 'ENG-52']);
     expect((await core.dailyCheck()).nudged).toBe(0);
   });
@@ -219,5 +268,144 @@ describe('config fallback word', () => {
     process.env.NEXORA_CONFIG = 'default';
     expect(await getConfig()).toEqual(DEFAULT_CONFIG);
     delete process.env.NEXORA_CONFIG;
+  });
+});
+
+describe('add-ons against the fake site', () => {
+  it('1: a recurrence of an incident whose fixes were verified flags them, and dismissing unflags', async () => {
+    await flowSeed();
+    const core = await import('../src/backend/services/core');
+    const triggers = await import('../src/backend/triggers');
+    const { handler } = await import('../src/backend/resolvers');
+    const storage = await import('../src/backend/storage');
+    const call = (functionKey: string, payload: unknown) => (handler as any)({ call: { functionKey, payload }, context: {} });
+    await core.syncAll();
+    makeIssue('INC-8', { summary: 'Customers charged twice after retry', description: adf('Duplicate charge when the app retried a purchase.'), components: [{ name: 'payments-api' }], labels: ['idempotency', 'retry'] });
+    await triggers.onIssueCreated({ issue: { key: 'INC-8' } });
+    expect(comments).toHaveLength(1);
+    const text = JSON.stringify(comments[0]!.body);
+    expect(text).toContain('verified, yet the failure looks like it came back');
+    expect(text).toContain('ENG-44');
+    expect((await storage.getAction('ENG-44'))!.recurredIn).toEqual(['INC-8']);
+    expect((await call('getDashboardStats', {})).data.ineffectiveFixCount).toBe(1);
+    expect((await call('listActionItems', { ineffective: true })).data.map((a: any) => a.key)).toEqual(['ENG-44']);
+
+    await call('setMatchFeedback', { newIncidentKey: 'INC-8', pastIncidentKey: 'INC-4', feedback: 'dismissed' });
+    expect((await storage.getAction('ENG-44'))!.recurredIn).toEqual([]);
+    expect((await call('getDashboardStats', {})).data.ineffectiveFixCount).toBe(0);
+  });
+
+  it('2: a merged PR that reached production counts as released without a Jira release', async () => {
+    await flowSeed();
+    const core = await import('../src/backend/services/core');
+    makeIssue('ENG-90', { summary: 'Cap retries', labels: ['postmortem-action'], status: { name: 'Done', statusCategory: { key: 'done' } } });
+    prs.set(900, { state: 'closed', merged: true, merged_at: '2026-12-01T00:00:00Z', merge_commit_sha: 'fix1' } as any);
+    remoteLinks.set('ENG-90', ['https://github.com/shopline/platform/pull/900']);
+    expect((await core.refreshActionItem('ENG-90')).stage).toBe('MERGED');
+    deployments.push({ id: 1, sha: 'old0', state: 'success', created_at: '2026-11-20T00:00:00Z' });
+    deployments.push({ id: 2, sha: 'dep2', state: 'success', created_at: '2026-12-03T00:00:00Z' });
+    deployments.push({ id: 3, sha: 'dep3', state: 'success', created_at: '2026-12-10T00:00:00Z' });
+    ancestry.set('dep2', ['fix1']).set('dep3', ['fix1', 'dep2']);
+    const a = await core.refreshActionItem('ENG-90');
+    expect(a.stage).toBe('RELEASED');
+    expect(a.deployment).toMatchObject({ sha: 'dep2', environment: 'production' }); // the first deploy that shipped it
+    expect(a.evidence.map((e) => e.detail)).toContain('Deployed to production on 3 Dec');
+  });
+
+  it('5: the daily check escalates once, after the wait', async () => {
+    await flowSeed();
+    const core = await import('../src/backend/services/core');
+    const storage = await import('../src/backend/storage');
+    await storage.setConfig({ ...DEFAULT_CONFIG, escalationDays: 3, escalationByService: { 'payments-api': ['acc-pay-lead'] } });
+    await core.syncAll();
+    expect(await core.dailyCheck()).toEqual({ refreshed: 8, nudged: 4, escalated: 0 });
+    vi.setSystemTime(new Date('2026-12-24T10:00:00Z'));
+    const r = await core.dailyCheck();
+    expect(r.escalated).toBe(2); // ENG-41 and ENG-42 are payments-api; the others have no contacts
+    const esc = comments.filter((c) => JSON.stringify(c.body).includes('Escalation'));
+    expect(esc.map((c) => c.key).sort()).toEqual(['ENG-41', 'ENG-42']);
+    expect(JSON.stringify(esc[0]!.body)).toContain('acc-pay-lead');
+    expect((await core.dailyCheck()).escalated).toBe(0);
+  });
+
+  it('6: the weekly digest creates the page, then updates it', async () => {
+    await flowSeed();
+    const core = await import('../src/backend/services/core');
+    await core.syncAll();
+    const first = await core.publishDigest();
+    expect(first).toMatchObject({ created: true, title: 'Nexora reliability digest — week of 21 Dec 2026' });
+    expect(digestPages.get(first!.pageId)!.storage).toContain('Fixes at risk');
+    const again = await core.publishDigest();
+    expect(again).toMatchObject({ created: false, pageId: first!.pageId });
+    expect(digestPages.get(first!.pageId)!.version).toBe(2);
+  });
+
+  it('7: a PagerDuty webhook creates a matched, alerted incident once', async () => {
+    await flowSeed();
+    const core = await import('../src/backend/services/core');
+    const { incidentWebhook } = await import('../src/backend/webhook');
+    await core.syncAll();
+    process.env.NEXORA_WEBHOOK_SECRET = 's3cret';
+    const body = JSON.stringify({ event: { event_type: 'incident.triggered', data: { id: 'PD1', title: 'Checkout requests timing out at peak', service: { summary: 'payments-api' }, urgency: 'high' } } });
+    expect((await incidentWebhook({ method: 'POST', body, queryParameters: { secret: ['nope'] } })).statusCode).toBe(401);
+    const res = await incidentWebhook({ method: 'POST', body, queryParameters: { secret: ['s3cret'] } });
+    expect(res.statusCode).toBe(201);
+    const out = JSON.parse(res.body);
+    expect(out).toMatchObject({ issueKey: 'INC-7', created: true });
+    const inc = issues.get('INC-7')!;
+    expect(inc.fields.components).toEqual([{ name: 'payments-api' }]);
+    expect(inc.fields.labels).toEqual(['sev2', 'source-pagerduty']);
+    expect(out.matches).toBe(1); // same service and near-identical wording: 0.45 + text clears 0.5
+    expect(comments.map((c) => c.key)).toEqual(['INC-7']);
+    const again = JSON.parse((await incidentWebhook({ method: 'POST', body, queryParameters: { secret: ['s3cret'] } })).body);
+    expect(again).toMatchObject({ issueKey: 'INC-7', created: false });
+    const ignored = await incidentWebhook({ method: 'POST', body: JSON.stringify({ event: { event_type: 'incident.resolved', data: {} } }), queryParameters: { secret: ['s3cret'] } });
+    expect(ignored.statusCode).toBe(202);
+    delete process.env.NEXORA_WEBHOOK_SECRET;
+  });
+
+  it('7: an Opsgenie alert with symptom tags matches and alerts', async () => {
+    await flowSeed();
+    const core = await import('../src/backend/services/core');
+    const { createFromExternal } = await import('../src/backend/webhook');
+    const { normalizeIncident } = await import('../src/backend/services/sources');
+    await core.syncAll();
+    const ext = normalizeIncident({ action: 'Create', alert: { alertId: 'og1', message: 'Checkout timeouts, DB pool saturated', tags: ['service:payments-api', 'timeout', 'db-pool'], priority: 'P1' } })!;
+    const r = await createFromExternal(ext);
+    expect(r).toMatchObject({ created: true, matches: 1 });
+    expect(comments.map((c) => c.key)).toEqual([r.issueKey]);
+  });
+
+  it('8 and 9: trends, then drafts approved into linked action items', async () => {
+    await flowSeed();
+    const core = await import('../src/backend/services/core');
+    const storage = await import('../src/backend/storage');
+    const { handler } = await import('../src/backend/resolvers');
+    const call = (functionKey: string, payload: unknown) => (handler as any)({ call: { functionKey, payload }, context: {} });
+    await core.syncAll();
+    const trends = await call('getTrends', { months: 12 });
+    expect(trends.ok).toBe(true);
+    expect(trends.data.services.map((s: any) => s.service).sort()).toEqual(['auth-service', 'notifications-worker', 'payments-api']);
+    expect((await call('getTrends', { months: 99 })).error.code).toBe('INVALID_INPUT');
+
+    const drafts = (await call('draftActionItems', { issueKey: 'INC-3' })).data;
+    expect(drafts.length).toBeGreaterThanOrEqual(2);
+    const created = await call('createActionItems', { issueKey: 'INC-3', drafts: drafts.slice(0, 2) });
+    expect(created.ok).toBe(true);
+    const keys = created.data.map((a: any) => a.key);
+    expect(keys).toEqual(['ENG-53', 'ENG-54']);
+    expect(created.data.every((a: any) => a.stage === 'OPEN' && a.incidentKey === 'INC-3')).toBe(true);
+    expect(issueLinks).toEqual([['INC-3', 'ENG-53'], ['INC-3', 'ENG-54']]);
+    expect((await storage.getIncident('INC-3'))!.actionItemKeys).toEqual(['ENG-41', 'ENG-42', 'ENG-53', 'ENG-54']);
+    expect((await call('createActionItems', { issueKey: 'INC-3', drafts: [{ title: '', dueInDays: 5 }] })).error.code).toBe('INVALID_INPUT');
+  });
+
+  it('settings validate the add-on fields', async () => {
+    const { handler } = await import('../src/backend/resolvers');
+    const call = (functionKey: string, payload: unknown) => (handler as any)({ call: { functionKey, payload }, context: {} });
+    expect((await call('saveConfig', { ...DEFAULT_CONFIG, escalationDays: 0 })).error.message).toContain('escalationDays');
+    expect((await call('saveConfig', { ...DEFAULT_CONFIG, escalationAccountIds: ['<script>'] })).error.message).toContain('escalationAccountIds');
+    const ok = await call('saveConfig', { ...DEFAULT_CONFIG, escalationByService: { ' Payments-API ': ['557058:abc-123'] }, semanticMatching: true });
+    expect(ok.data).toMatchObject({ escalationByService: { 'payments-api': ['557058:abc-123'] }, semanticMatching: true, digestEnabled: true });
   });
 });

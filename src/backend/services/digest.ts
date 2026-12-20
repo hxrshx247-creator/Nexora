@@ -1,0 +1,115 @@
+// Add-on 6: the weekly reliability digest, as a Confluence page in storage format. Pure.
+import type { ActionItem, DashboardStats, Incident, RecurrenceMatch } from '../../shared/types';
+import { RISK_ORDER } from '../../shared/types';
+import { formatDay } from '../lib/text';
+import { stagePhrase, isIneffective } from './ladder';
+import { sortByRisk } from './stats';
+
+const STAGE_NAME: Record<string, string> = {
+  CLOSED_NO_EVIDENCE: 'Closed without evidence',
+  OVERDUE: 'Overdue',
+  OPEN: 'Open',
+  MERGED: 'Merged',
+  RELEASED: 'Released',
+  VERIFIED: 'Verified',
+};
+const STAGE_COLOUR: Record<string, string> = {
+  CLOSED_NO_EVIDENCE: 'Red',
+  OVERDUE: 'Yellow',
+  OPEN: 'Grey',
+  MERGED: 'Blue',
+  RELEASED: 'Purple',
+  VERIFIED: 'Green',
+};
+
+/** Monday 00:00 UTC of the week containing `now`, as YYYY-MM-DD. */
+export function weekStart(now: string): string {
+  const d = new Date(now);
+  const day = (d.getUTCDay() + 6) % 7; // Monday = 0
+  d.setUTCDate(d.getUTCDate() - day);
+  return d.toISOString().slice(0, 10);
+}
+
+export function digestTitle(now: string): string {
+  const start = new Date(weekStart(now));
+  return `Nexora reliability digest — week of ${formatDay(start.toISOString())} ${start.getUTCFullYear()}`;
+}
+
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const link = (text: string, url?: string) => (url ? `<a href="${esc(url)}">${esc(text)}</a>` : esc(text));
+const status = (stage: string) =>
+  `<ac:structured-macro ac:name="status"><ac:parameter ac:name="colour">${STAGE_COLOUR[stage]}</ac:parameter><ac:parameter ac:name="title">${STAGE_NAME[stage]}</ac:parameter></ac:structured-macro>`;
+const table = (head: string[], rows: string[][]) =>
+  `<table><tbody><tr>${head.map((h) => `<th><p>${esc(h)}</p></th>`).join('')}</tr>${rows
+    .map((r) => `<tr>${r.map((c) => `<td><p>${c}</p></td>`).join('')}</tr>`)
+    .join('')}</tbody></table>`;
+
+export interface DigestInput {
+  now: string;
+  incidents: Incident[];
+  actions: ActionItem[];
+  matches: RecurrenceMatch[];
+  stats: DashboardStats;
+}
+
+export function digestStorage({ now, incidents, actions, matches, stats }: DigestInput): string {
+  const weekAgo = new Date(Date.parse(now) - 7 * 86_400_000).toISOString();
+  const byKey = new Map(incidents.map((i) => [i.key, i]));
+  const newIncidents = incidents.filter((i) => i.occurredAt >= weekAgo);
+  const newMatches = matches.filter((m) => m.feedback !== 'dismissed' && (byKey.get(m.newIncidentKey)?.occurredAt ?? '') >= weekAgo);
+  const atRisk = sortByRisk(actions.filter((a) => ['CLOSED_NO_EVIDENCE', 'OVERDUE'].includes(a.stage)));
+  const ineffective = actions.filter(isIneffective);
+  const pct = (n: number) => `${Math.round(n * 100)}%`;
+
+  const parts: string[] = [];
+  parts.push(
+    `<p><strong>${newIncidents.length} new incident${newIncidents.length === 1 ? '' : 's'} this week, ${newMatches.length} possible recurrence${newMatches.length === 1 ? '' : 's'}, and ${atRisk.length} postmortem fix${atRisk.length === 1 ? '' : 'es'} at risk.</strong> ${pct(stats.completionRate)} of fixes are marked done; ${pct(stats.verificationRate)} of those are verified in production.</p>`,
+  );
+
+  parts.push('<h2>Possible recurrences this week</h2>');
+  parts.push(
+    newMatches.length
+      ? table(
+          ['New incident', 'Looks like', 'Match', 'Fixes from last time not verified'],
+          newMatches.map((m) => [
+            link(m.newIncidentKey, byKey.get(m.newIncidentKey)?.url),
+            `${link(m.pastIncidentKey, byKey.get(m.pastIncidentKey)?.url)} ${esc(m.pastSummary)}`,
+            m.score.toFixed(2),
+            m.unresolvedActionKeys.length ? esc(m.unresolvedActionKeys.join(', ')) : 'None',
+          ]),
+        )
+      : '<p>No new incident looked like a past one this week.</p>',
+  );
+
+  parts.push('<h2>Fixes at risk</h2>');
+  parts.push(
+    atRisk.length
+      ? table(
+          ['Fix', 'From', 'Stage', 'Why', 'Owner', 'Due'],
+          atRisk.map((a) => [
+            `${link(a.key, a.url)} ${esc(a.title)}`,
+            esc(a.incidentKey),
+            status(a.stage),
+            esc(a.evidence[a.evidence.length - 1]?.detail ?? stagePhrase(a)),
+            esc(a.ownerName ?? 'Unassigned'),
+            a.dueDate ? formatDay(a.dueDate) : '—',
+          ]),
+        )
+      : '<p>No fix is overdue or closed without evidence.</p>',
+  );
+
+  if (ineffective.length) {
+    parts.push('<h2>Verified fixes that did not hold</h2>');
+    parts.push(
+      table(
+        ['Fix', 'From', 'Came back as'],
+        ineffective.map((a) => [`${link(a.key, a.url)} ${esc(a.title)}`, esc(a.incidentKey), esc((a.recurredIn ?? []).join(', '))]),
+      ),
+    );
+  }
+
+  parts.push('<h2>Where every fix stands</h2>');
+  parts.push(table(['Stage', 'Fixes'], RISK_ORDER.map((s) => [status(s), String(stats.actionsByStage[s])])));
+  parts.push(`<p><em>Generated by Nexora on ${formatDay(now)} ${new Date(now).getUTCFullYear()}. It is rewritten each week.</em></p>`);
+  return parts.join('\n');
+}

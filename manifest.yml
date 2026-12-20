@@ -51,6 +51,16 @@ modules:
     - key: nexora-daily-check
       function: daily-check
       interval: day
+    - key: nexora-weekly-digest
+      function: weekly-digest
+      interval: week
+
+  webtrigger:
+    # Incidents from PagerDuty, Opsgenie, incident.io or any JSON. `forge webtrigger` prints the URL.
+    - key: nexora-incident-webhook
+      function: incident-webhook
+      response:
+        type: dynamic
 
   rovo:agent:
     - key: nexora-recurrence-investigator
@@ -75,16 +85,23 @@ modules:
           past match to show which of its fixes are not verified.
         - "Did we fix it?" or "What happened to the fixes from INC-x?" → get-fix-status.
         - "Which fixes never shipped?" or "What is still open for <service>?" → list-unverified-fixes,
-          with the service when one is named.
+          with the service when one is named. Also mention any fix in verifiedButCameBack: it was
+          verified, yet the failure came back, so the fix itself is in question.
+        - "How are we trending?" or "Which service is worst?" → get-reliability-trends.
+        - "What should we do about INC-x?" → draft-action-items. Say clearly that these are
+          suggestions and nothing was created; an engineer approves them in the Nexora panel.
         Keep answers short: one line of verdict first, then a bullet per incident or fix.
       conversationStarters:
         - Has this incident happened before?
         - Which postmortem fixes never shipped?
         - What is still open for payments-api?
+        - Which service is getting worse?
       actions:
         - find-similar-incidents
         - get-fix-status
         - list-unverified-fixes
+        - get-reliability-trends
+        - draft-action-items
 
   action:
     - key: find-similar-incidents
@@ -121,6 +138,34 @@ modules:
           required: false
           description: A service (Jira component) such as payments-api. Leave empty for all services.
 
+    - key: get-reliability-trends
+      name: Get reliability trends
+      function: rovo-trends
+      actionVerb: GET
+      description: Incidents and recurrences by month, and a scorecard per service (completion, on-time, verification, fixes at risk, fixes that did not hold).
+      inputs:
+        months:
+          title: Months
+          type: integer
+          required: false
+          description: How many months back to look, 1 to 24. Defaults to 6.
+        service:
+          title: Service
+          type: string
+          required: false
+          description: Only this service's scorecard, for example payments-api.
+    - key: draft-action-items
+      name: Draft action items
+      function: rovo-drafts
+      actionVerb: GET
+      description: Suggests postmortem action items for an incident from its root cause, with a suggested owner and due date. Creates nothing.
+      inputs:
+        issueKey:
+          title: Incident key
+          type: string
+          required: true
+          description: The Jira key of the incident, for example INC-7.
+
   function:
     - key: resolver
       handler: index.resolver
@@ -138,6 +183,14 @@ modules:
       handler: index.getFixStatus
     - key: rovo-unverified
       handler: index.listUnverifiedFixes
+    - key: rovo-trends
+      handler: index.getReliabilityTrends
+    - key: rovo-drafts
+      handler: index.draftActionItems
+    - key: weekly-digest
+      handler: index.weeklyDigest
+    - key: incident-webhook
+      handler: index.incidentWebhook
 
 resources:
   # One Custom UI bundle for all three screens; it picks the screen from the module key.
@@ -157,6 +210,8 @@ permissions:
     - search:confluence
     - read:confluence-content.all
     - read:label:confluence
+    - write:page:confluence
+    - write:confluence-content
   external:
     fetch:
       backend:

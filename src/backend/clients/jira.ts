@@ -16,12 +16,13 @@ export interface JiraIssue {
     status: { name: string; statusCategory: { key: string } };
     assignee?: { accountId: string; displayName: string } | null;
     fixVersions?: { name: string; released: boolean }[];
+    resolutiondate?: string | null;
     project: { key: string };
     priority?: { name: string } | null;
   };
 }
 
-export const ISSUE_FIELDS = 'summary,description,components,labels,created,duedate,status,assignee,fixVersions,project,priority';
+export const ISSUE_FIELDS = 'summary,description,components,labels,created,duedate,status,assignee,fixVersions,project,priority,resolutiondate';
 
 async function json<T>(res: Response | { ok: boolean; status: number; text(): Promise<string>; json(): Promise<unknown> }, what: string): Promise<T> {
   if (!res.ok) throw new UpstreamError(`Jira ${what} failed with ${res.status}: ${(await res.text()).slice(0, 200)}`, res.status);
@@ -74,4 +75,45 @@ export async function siteUrl(): Promise<string> {
   const info = await json<{ baseUrl: string }>(res, 'server info');
   await kvs.set(keys.baseUrl, info.baseUrl);
   return info.baseUrl;
+}
+
+/** Names of the components that exist in a project. */
+export async function projectComponents(projectKey: string): Promise<string[]> {
+  const res = await api.asApp().requestJira(route`/rest/api/3/project/${projectKey}/components`);
+  return (await json<{ name: string }[]>(res, `components of ${projectKey}`)).map((c) => c.name);
+}
+
+/** The id of the first issue type in `preferred` that the project offers, else its first type. */
+export async function issueTypeId(projectKey: string, preferred: string[]): Promise<string> {
+  const res = await api.asApp().requestJira(route`/rest/api/3/issue/createmeta/${projectKey}/issuetypes`);
+  const meta = await json<{ issueTypes?: { id: string; name: string }[]; values?: { id: string; name: string }[] }>(
+    res,
+    `issue types of ${projectKey}`,
+  );
+  const types = meta.issueTypes ?? meta.values ?? [];
+  for (const name of preferred) {
+    const t = types.find((x) => x.name.toLowerCase() === name.toLowerCase());
+    if (t) return t.id;
+  }
+  if (!types[0]) throw new UpstreamError(`Project ${projectKey} has no issue types the app can create`, 400);
+  return types[0].id;
+}
+
+export async function createIssue(fields: Record<string, unknown>): Promise<string> {
+  const res = await api.asApp().requestJira(route`/rest/api/3/issue`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ fields }),
+  });
+  return (await json<{ key: string }>(res, 'create issue')).key;
+}
+
+/** Links two issues with the "Relates" link type. Best effort: a missing link type is logged, not thrown. */
+export async function linkIssues(inwardKey: string, outwardKey: string): Promise<void> {
+  const res = await api.asApp().requestJira(route`/rest/api/3/issueLink`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ type: { name: 'Relates' }, inwardIssue: { key: inwardKey }, outwardIssue: { key: outwardKey } }),
+  });
+  if (!res.ok) console.warn(`Could not link ${inwardKey} and ${outwardKey}: ${res.status}`);
 }

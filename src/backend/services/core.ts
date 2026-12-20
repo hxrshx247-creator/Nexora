@@ -1,9 +1,9 @@
 // The service functions every entry point shares (events, daily job, UI resolvers, Rovo).
 // Each rule lives once, in the pure modules this file wires to Jira, Confluence, GitHub and storage.
-import type { ActionItem, AppConfig, DashboardStats, Incident, Postmortem, RecurrenceMatch, Severity } from '../../shared/types';
+import type { ActionItem, AppConfig, DashboardStats, DigestResult, DraftActionItem, Trends, Incident, Postmortem, RecurrenceMatch, Severity } from '../../shared/types';
 import * as jira from '../clients/jira';
 import * as confluence from '../clients/confluence';
-import { checkPr } from '../clients/github';
+import { checkPr, findDeployment } from '../clients/github';
 import * as store from '../storage';
 import { AppError } from '../errors';
 import { adfToText, normalizeList } from '../lib/text';
@@ -12,6 +12,10 @@ import { computeLadder } from './ladder';
 import { extractPrRefs, parsePostmortemStorage, toPostmortem } from './parse';
 import { nudgeCommentAdf, recurrenceCommentAdf } from './comment';
 import { computeStatsFrom } from './stats';
+import { digestStorage, digestTitle } from './digest';
+import { computeTrends } from './trends';
+import { draftActionItems as draftFrom } from './drafts';
+import { daysWaiting, escalationCommentAdf, escalationContacts, isRisky, shouldEscalate } from './escalation';
 
 const nowIso = () => new Date().toISOString();
 
@@ -58,7 +62,7 @@ export async function ingestIncident(issueKey: string): Promise<Incident> {
     summary: issue.fields.summary,
     description: adfToText(issue.fields.description).trim(),
     services: normalizeList((issue.fields.components ?? []).map((c) => c.name)),
-    symptoms: normalizeList(labels).filter((l) => !SEVERITY_LABEL.test(l)),
+    symptoms: normalizeList(labels).filter((l) => !SEVERITY_LABEL.test(l) && !l.startsWith('source-')),
     severity: severityOf(labels, issue.fields.priority?.name),
     occurredAt: new Date(issue.fields.created).toISOString(),
     rootCause: old?.rootCause,
@@ -75,7 +79,10 @@ export async function ingestPostmortem(pageId: string): Promise<Postmortem | nul
   const config = await requireConfig();
   const page = await confluence.getPage(pageId);
   if (page.spaceKey !== config.postmortemSpaceKey || !page.labels.includes(config.postmortemLabel.toLowerCase())) return null;
-  const parsed = parsePostmortemStorage(page.storage, config.actionProjectKey);
+  const parsed = parsePostmortemStorage(page.storage, config.actionProjectKey, {
+    incidentProjectKey: config.incidentProjectKey,
+    title: page.title,
+  });
   if (!parsed) return null;
 
   const pm = toPostmortem(page, parsed, nowIso());
@@ -100,6 +107,8 @@ export async function refreshActionItem(actionKey: string, incidentKey?: string)
   ]);
   const description = adfToText(issue.fields.description);
   const prs = await Promise.all(extractPrRefs([...remoteUrls, description]).map(checkPr));
+  const config = await store.getConfig();
+  const deployment = await deploymentFor(prs, config?.deploymentEnvironment);
   const releasedFirst = [...(issue.fields.fixVersions ?? [])].sort((a, b) => Number(b.released) - Number(a.released));
   const fv = releasedFirst[0];
   const now = nowIso();
@@ -112,6 +121,8 @@ export async function refreshActionItem(actionKey: string, incidentKey?: string)
     prs,
     fixVersion: fv ? { name: fv.name, released: fv.released } : undefined,
     url: `${await jira.siteUrl()}/browse/${issue.key}`,
+    deployment,
+    recurredIn: old?.recurredIn,
   };
   const { stage, evidence } = computeLadder(base, now);
   const item: ActionItem = {
@@ -124,9 +135,23 @@ export async function refreshActionItem(actionKey: string, incidentKey?: string)
     evidence,
     lastCheckedAt: now,
     nudgedStage: old?.nudgedStage,
+    nudgedAt: old?.nudgedAt,
+    escalatedAt: old?.escalatedAt,
+    resolvedAt: issue.fields.resolutiondate ? new Date(issue.fields.resolutiondate).toISOString() : undefined,
   };
   await store.putAction(item);
   return item;
+}
+
+/** Add-on 2: the first merged GitHub PR whose merge commit reached the deployment environment. */
+async function deploymentFor(prs: ActionItem['prs'], environment?: string) {
+  if (!environment) return undefined;
+  for (const p of prs) {
+    if (p.provider !== 'github' || p.state !== 'MERGED' || !p.mergeCommitSha) continue;
+    const d = await findDeployment(p.repo, p.mergeCommitSha, environment);
+    if (d) return d;
+  }
+  return undefined;
 }
 
 export async function runMatch(issueKey: string): Promise<RecurrenceMatch[]> {
@@ -143,9 +168,32 @@ export async function runMatch(issueKey: string): Promise<RecurrenceMatch[]> {
     now: nowIso(),
     actionStage: (k) => stageByKey.get(k),
     previous,
+    semantic: !!config.semanticMatching,
   });
   await store.putMatches(issueKey, matches);
+  await syncRecurrences(issueKey, matches);
   return matches;
+}
+
+/**
+ * Add-on 1: keeps ActionItem.recurredIn in step with live matches. A verified fix whose incident
+ * matched a later one gets that later incident; a dismissed or dropped match takes it away again.
+ */
+export async function syncRecurrences(newIncidentKey: string, matches: RecurrenceMatch[]): Promise<void> {
+  const live = new Set(
+    matches.filter((m) => m.feedback !== 'dismissed').flatMap((m) => m.ineffectiveFixKeys ?? []),
+  );
+  const actions = await store.listActionsStored();
+  for (const a of actions) {
+    const has = a.recurredIn?.includes(newIncidentKey) ?? false;
+    const should = live.has(a.key);
+    if (has === should) continue;
+    const recurredIn = should
+      ? [...(a.recurredIn ?? []), newIncidentKey]
+      : (a.recurredIn ?? []).filter((k) => k !== newIncidentKey);
+    const { stage, evidence } = computeLadder({ ...a, recurredIn }, nowIso());
+    await store.putAction({ ...a, recurredIn, stage, evidence });
+  }
 }
 
 export async function pastActionsOf(pastIncidentKey: string): Promise<ActionItem[]> {
@@ -171,7 +219,8 @@ export async function postRecurrenceComment(match: RecurrenceMatch): Promise<str
 export async function alertNewMatches(matches: RecurrenceMatch[]): Promise<string[]> {
   const urls: string[] = [];
   for (const m of matches) {
-    if (m.alertedAt || m.feedback === 'dismissed' || m.unresolvedActionKeys.length === 0) continue;
+    const somethingToSay = m.unresolvedActionKeys.length > 0 || (m.ineffectiveFixKeys?.length ?? 0) > 0;
+    if (m.alertedAt || m.feedback === 'dismissed' || !somethingToSay) continue;
     urls.push(await postRecurrenceComment(m));
   }
   return urls;
@@ -208,22 +257,109 @@ export async function syncAll(): Promise<{ incidents: number; postmortems: numbe
   return { incidents: incidentKeys.length, postmortems: pms.length, actions: seen.size };
 }
 
-/** Daily job: refresh every action not VERIFIED, and nudge newly OVERDUE or CLOSED_NO_EVIDENCE items once. */
-export async function dailyCheck(): Promise<{ refreshed: number; nudged: number }> {
-  await requireConfig();
+/**
+ * Daily job: refresh every action not VERIFIED, nudge newly OVERDUE or CLOSED_NO_EVIDENCE items
+ * once, and (add-on 5) escalate those still risky `escalationDays` after the nudge, once.
+ */
+export async function dailyCheck(): Promise<{ refreshed: number; nudged: number; escalated: number }> {
+  const config = await requireConfig();
   const actions = await store.listActionsStored();
+  const incidents = new Map((await store.listIncidentsStored()).map((i) => [i.key, i]));
   let refreshed = 0;
   let nudged = 0;
+  let escalated = 0;
   for (const a of actions) {
     if (a.stage === 'VERIFIED') continue;
-    const fresh = await refreshActionItem(a.key, a.incidentKey);
+    let fresh = await refreshActionItem(a.key, a.incidentKey);
     refreshed++;
-    const risky = fresh.stage === 'OVERDUE' || fresh.stage === 'CLOSED_NO_EVIDENCE';
-    if (risky && fresh.nudgedStage !== fresh.stage) {
+    const now = nowIso();
+    if (!isRisky(fresh)) {
+      if (fresh.escalatedAt) await store.putAction({ ...fresh, escalatedAt: undefined });
+      continue;
+    }
+    if (fresh.nudgedStage !== fresh.stage) {
       await jira.addComment(fresh.key, nudgeCommentAdf(fresh));
-      await store.putAction({ ...fresh, nudgedStage: fresh.stage });
+      fresh = { ...fresh, nudgedStage: fresh.stage, nudgedAt: now };
+      await store.putAction(fresh);
       nudged++;
     }
+    const services = incidents.get(fresh.incidentKey)?.services ?? [];
+    if (shouldEscalate(fresh, config, services, now)) {
+      const contacts = escalationContacts(config, services);
+      await jira.addComment(fresh.key, escalationCommentAdf(fresh, contacts, daysWaiting(fresh, now) ?? 0));
+      await store.putAction({ ...fresh, escalatedAt: now });
+      escalated++;
+    }
   }
-  return { refreshed, nudged };
+  return { refreshed, nudged, escalated };
+}
+
+/** Add-on 6: writes this week's reliability digest page in the postmortem space. */
+export async function publishDigest(force = false): Promise<DigestResult | null> {
+  const config = await requireConfig();
+  if (!force && config.digestEnabled === false) return null;
+  const now = nowIso();
+  const [incidents, actions, matches] = await Promise.all([
+    store.listIncidentsStored(),
+    store.listActionsStored(),
+    store.listAllMatches(),
+  ]);
+  const stats = computeStatsFrom(incidents, actions, matches);
+  const title = digestTitle(now);
+  const page = await confluence.upsertPage(
+    config.postmortemSpaceKey,
+    title,
+    digestStorage({ now, incidents, actions, matches, stats }),
+  );
+  return { pageId: page.id, url: page.url, title, created: page.created };
+}
+
+/** Add-on 8: trends by month and scorecards by service. */
+export async function getTrends(months = 6): Promise<Trends> {
+  await requireConfig();
+  const [incidents, actions, matches] = await Promise.all([
+    store.listIncidentsStored(),
+    store.listActionsStored(),
+    store.listAllMatches(),
+  ]);
+  return computeTrends(incidents, actions, matches, nowIso(), months);
+}
+
+/** Add-on 9: suggested action items for an incident, from its root cause. Nothing is created. */
+export async function draftActionItems(issueKey: string): Promise<DraftActionItem[]> {
+  await requireConfig();
+  const incident = (await store.getIncident(issueKey)) ?? (await ingestIncident(issueKey));
+  const [incidents, actions] = await Promise.all([store.listIncidentsStored(), store.listActionsStored()]);
+  return draftFrom(incident, incidents, actions);
+}
+
+/** Add-on 9: creates the drafts an engineer approved, as tracked action items linked to the incident. */
+export async function createActionItems(issueKey: string, drafts: DraftActionItem[]): Promise<ActionItem[]> {
+  const config = await requireConfig();
+  const incident = (await store.getIncident(issueKey)) ?? (await ingestIncident(issueKey));
+  const typeId = await jira.issueTypeId(config.actionProjectKey, ['Task', 'Story']);
+  const created: ActionItem[] = [];
+  for (const d of drafts) {
+    const key = await jira.createIssue({
+      project: { key: config.actionProjectKey },
+      issuetype: { id: typeId },
+      summary: d.title.slice(0, 250),
+      description: {
+        type: 'doc',
+        version: 1,
+        content: [
+          { type: 'paragraph', content: [{ type: 'text', text: `Postmortem action from ${issueKey}. ${d.why}.` }] },
+          { type: 'paragraph', content: [{ type: 'text', text: 'Drafted by Nexora and approved by an engineer.' }] },
+        ],
+      },
+      labels: [config.actionLabel],
+      duedate: new Date(Date.now() + d.dueInDays * 86_400_000).toISOString().slice(0, 10),
+      ...(d.suggestedOwnerAccountId ? { assignee: { accountId: d.suggestedOwnerAccountId } } : {}),
+    });
+    await jira.linkIssues(issueKey, key);
+    created.push(await refreshActionItem(key, issueKey));
+  }
+  const fresh = (await store.getIncident(issueKey)) ?? incident;
+  await store.putIncident({ ...fresh, actionItemKeys: [...new Set([...fresh.actionItemKeys, ...created.map((a) => a.key)])] });
+  return created;
 }
