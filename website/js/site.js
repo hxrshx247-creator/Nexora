@@ -1,5 +1,5 @@
 /* Nexora · page orchestration: hero thread intro, section reveals, How-it-works thread,
-   dashboard charts and the ENG-41 unfold. No libraries. */
+   dashboard charts and the ENG-41 star. No libraries. */
 (function () {
   var root = document.documentElement;
   var reduce = root.classList.contains('reduce');
@@ -49,18 +49,17 @@
   function navState() { nav.classList.toggle('is-solid', scrollY > 40); }
   addEventListener('scroll', navState, { passive: true }); navState();
 
-  /* ---------------- Reveal on scroll ---------------- */
-  $$('.section-head, .statement__grid > *, .ftile, .viz, .close__inner, .discover__copy').forEach(function (el, i) {
-    el.classList.add('reveal');
+  /* ---------------- One reveal on scroll: fade + 10px rise, 500 ms, 60 ms stagger, once ---------------- */
+  var REVEAL = '.section-head, .statement__grid > *, .recall, .stage__text, .stage__visual, .ftile, .viz, .evidence .caption, .discover__copy, .star, .ints li, .close__inner';
+  $$(REVEAL).forEach(function (el) { el.classList.add('reveal'); });
+  $$('.reveal').forEach(function (el) {
+    var sib = Array.prototype.filter.call(el.parentNode.children, function (c) { return c.classList.contains('reveal'); });
+    el.style.transitionDelay = Math.min(sib.indexOf(el), 4) * 60 + 'ms';
   });
-  $$('.fgrid .ftile').forEach(function (el, i) { el.style.transitionDelay = (i % 3) * 90 + 'ms'; });
   var io = 'IntersectionObserver' in window ? new IntersectionObserver(function (es) {
     es.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add('is-in'); io.unobserve(e.target); } });
-  }, { rootMargin: '0px 0px -12% 0px', threshold: 0.12 }) : null;
-  $$('.reveal, .recall, .stage, .viz').forEach(function (el) { io ? io.observe(el) : el.classList.add('is-in'); });
-
-  /* ---------------- Recall thread lengths ---------------- */
-  $$('.recall .recall__a, .recall .recall__b').forEach(function (p) { p.style.setProperty('--len', Math.ceil(p.getTotalLength()) + 1); });
+  }, { rootMargin: '0px 0px -10% 0px', threshold: 0.1 }) : null;
+  $$('.reveal, .stage').forEach(function (el) { io ? io.observe(el) : el.classList.add('is-in'); });
 
   /* ---------------- How it works: one thread through the stages ---------------- */
   var track = $('#howTrack');
@@ -164,32 +163,24 @@
       var t = svg('text', { x: compact ? padL : 0, y: compact ? Y(ln) - 42 : Y(ln) + 4, class: 'tl-lbl' }, s); t.textContent = ln;
     });
     svg('line', { x1: padL, x2: W - padR + 16, y1: H - 22, y2: H - 22, class: 'tl-grid' }, s);
-    var lx = svg('text', { x: padL, y: H - 2, class: 'tl-x' }, s); lx.textContent = 'earlier';
-    var rx = svg('text', { x: W - padR + 16, y: H - 2, class: 'tl-x', 'text-anchor': 'end' }, s); rx.textContent = 'now';
+    var lx = svg('text', { x: padL, y: H - 4, class: 'tl-x' }, s); lx.textContent = 'earlier';
+    var rx = svg('text', { x: W - padR + 16, y: H - 4, class: 'tl-x', 'text-anchor': 'end' }, s); rx.textContent = 'now';
     // recurrence arcs: INC-7 loops back to INC-3 (0.90); INC-4 scores 0.47, under the 0.50 threshold
     var a7 = { x: X(7.4), y: Y('payments-api') }, a3 = { x: X(3), y: Y('payments-api') }, a4 = { x: X(4), y: Y('payments-api') };
     var dep = 92;
-    var weak = svg('path', { d: 'M ' + a7.x + ' ' + (a7.y + 9) + ' C ' + a7.x + ' ' + (a7.y + dep * .75) + ', ' + a4.x + ' ' + (a4.y + dep * .75) + ', ' + a4.x + ' ' + (a4.y + 30), class: 'th-weak' }, s);
-    var arc = svg('path', { d: 'M ' + a7.x + ' ' + (a7.y + 9) + ' C ' + (a7.x + 10) + ' ' + (a7.y + dep * 1.3) + ', ' + a3.x + ' ' + (a3.y + dep * 1.3) + ', ' + a3.x + ' ' + (a3.y + 30), class: 'th-path th-path--loop' }, s);
-    var al = svg('text', { x: (a7.x + a3.x) / 2 + 5, y: a3.y + dep * 1.0 + 24, class: 'tl-arc-lbl', 'text-anchor': 'middle' }, s); al.textContent = 'recurrence · match 0.90';
+    var weak = svg('path', { d: 'M ' + a7.x + ' ' + (a7.y + 9) + ' C ' + a7.x + ' ' + (a7.y + dep * .75) + ', ' + a4.x + ' ' + (a4.y + dep * .75) + ', ' + a4.x + ' ' + (a4.y + 30), class: 'tl-arc tl-arc--weak' }, s);
+    var arc = svg('path', { d: 'M ' + a7.x + ' ' + (a7.y + 9) + ' C ' + (a7.x + 10) + ' ' + (a7.y + dep * 1.3) + ', ' + a3.x + ' ' + (a3.y + dep * 1.3) + ', ' + a3.x + ' ' + (a3.y + 30), class: 'tl-arc' }, s);
+    var al = svg('text', { x: (a7.x + a3.x) / 2 + 5, y: a3.y + dep + 24, class: 'tl-arc-lbl', 'text-anchor': 'middle' }, s); al.textContent = 'recurrence · match 0.90';
     if (!compact) { var al4 = svg('text', { x: a4.x + 16, y: a4.y + 5, class: 'tl-x' }, s); al4.textContent = '0.47, under 0.50'; }
-    if (!reduce) {
-      var L = arc.getTotalLength(); arc.style.strokeDasharray = L; arc.style.strokeDashoffset = L;
-      arc.style.transition = 'stroke-dashoffset 1.8s cubic-bezier(.65,0,.25,1) .3s';
-      var go = function () { arc.style.strokeDashoffset = 0; };
-      var viz = tl.closest('.viz');
-      if (viz.classList.contains('is-in')) requestAnimationFrame(go);
-      else new MutationObserver(function (m, o) { if (viz.classList.contains('is-in')) { go(); o.disconnect(); } }).observe(viz, { attributes: true });
-    }
     // nodes, with their fixes as small marks underneath
     var tip = document.createElement('div'); tip.className = 'tip'; tl.appendChild(tip);
     INCIDENTS.forEach(function (inc) {
       var x = X(inc.t), y = Y(inc.s);
       inc.fx.forEach(function (f, i) {
-        var mx = x - (inc.fx.length - 1) * 6.5 + i * 13;
-        svg('circle', { cx: mx, cy: y + 20, r: 3.5, fill: f === 'VERIFIED' ? STAGE[f].c : 'none', stroke: STAGE[f].c, 'stroke-width': 1.5 }, s);
+        var mx = x - (inc.fx.length - 1) * 6 + i * 12;
+        svg('rect', { x: mx - 3.5, y: y + 16, width: 7, height: 7, transform: 'rotate(45 ' + mx + ' ' + (y + 19.5) + ')', fill: f === 'VERIFIED' ? STAGE[f].c : 'none', stroke: STAGE[f].c, 'stroke-width': 1.2 }, s);
       });
-      var n = svg('circle', { cx: x, cy: y, r: inc.hot ? 8 : 6, class: 'tl-node th-node' + (inc.hot ? ' th-node--hot' : ''), tabindex: 0, role: 'button', 'aria-label': inc.k + ', ' + inc.s + ': ' + inc.sum }, s);
+      var n = svg('circle', { cx: x, cy: y, r: inc.hot ? 8 : 6, class: 'tl-node' + (inc.hot ? ' tl-node--hot' : ''), tabindex: 0, role: 'button', 'aria-label': inc.k + ', ' + inc.s + ': ' + inc.sum }, s);
       var below = compact && inc.k === 'INC-4';
       var k = svg('text', { x: x, y: below ? y + 42 : y - 16, class: 'tl-key', 'text-anchor': 'middle' }, s); k.textContent = inc.k;
       function show() {
@@ -197,7 +188,7 @@
         tip.innerHTML = '';
         var b = document.createElement('b'); b.textContent = inc.k + ' · ' + inc.s; tip.appendChild(b);
         tip.appendChild(document.createTextNode(inc.sum));
-        var f = document.createElement('div'); f.className = 'mono'; f.textContent = 'fixes: ' + fx; tip.appendChild(f);
+        var f = document.createElement('div'); f.className = 'mono'; f.style.cssText = 'font-size:12px;color:var(--text-3);margin-top:8px'; f.textContent = 'fixes: ' + fx; tip.appendChild(f);
         tip.style.left = Math.max(110, Math.min(W - 110, x)) + 'px'; tip.style.top = (y - 8) + 'px'; tip.classList.add('is-on');
       }
       function hide() { tip.classList.remove('is-on'); }
@@ -210,30 +201,24 @@
 
   /* ---------------- Data: fixes by evidence stage ---------------- */
   var bars = $('#stagebars');
-  [
-    ['Marked Done in Jira · 7'],
-    ['Verified', 3, 's-verified', true], ['Released, not verified', 1, 's-released'], ['Merged, not released', 1, 's-merged'], ['Closed without evidence', 2, 's-nev'],
-    ['Not done · 4'],
-    ['Open', 2, 's-open'], ['Overdue', 2, 's-overdue']
-  ].forEach(function (r, i) {
+  [['Verified', 3, 's-verified', true], ['Released', 1, 's-released'], ['Merged', 1, 's-merged'], ['Open', 2, 's-open'], ['Overdue', 2, 's-overdue'], ['Closed without evidence', 2, 's-nev']].forEach(function (r, i) {
     var li = document.createElement('li');
-    if (r.length === 1) { li.className = 'grp'; li.textContent = r[0]; bars.appendChild(li); return; }
     var l = document.createElement('span'); l.className = 'lbl'; l.textContent = r[0];
     var cells = document.createElement('span'); cells.className = 'cells ' + r[2]; cells.setAttribute('aria-hidden', 'true');
-    for (var j = 0; j < r[1]; j++) { var c = document.createElement('i'); if (r[3]) c.className = 'f'; c.style.transitionDelay = (i * 70 + j * 60) + 'ms'; cells.appendChild(c); }
+    for (var j = 0; j < r[1]; j++) { var c = document.createElement('i'); if (r[3]) c.className = 'f'; cells.appendChild(c); }
     var n = document.createElement('span'); n.className = 'n'; n.textContent = r[1];
     li.appendChild(l); li.appendChild(cells); li.appendChild(n); bars.appendChild(li);
   });
 
-  /* ---------------- Look past Done: the ENG-41 node unfolds ----------------
-     A real button: click, tap, Enter or Space toggles; Escape closes. Nothing is hover-only. */
-  var uf = $('#unfold'), ub = $('#unfoldBtn'), usr = $('#unfoldSr');
-  function setOpen(open) {
-    uf.classList.toggle('is-open', open);
-    ub.setAttribute('aria-expanded', String(open));
-    usr.textContent = open ? 'Close the evidence behind ENG-41' : 'Reveal the evidence behind ENG-41';
-    ub.querySelector('.unfold__cue').textContent = open ? 'close' : 'open';
+  /* ---------------- Star: look past Done ---------------- */
+  var star = $('#star'), btn = $('#starBtn'), panel = $('#starPanel'), hideT;
+  function setStar(open) {
+    clearTimeout(hideT);
+    btn.setAttribute('aria-expanded', String(open));
+    btn.querySelector('.sr-only').textContent = open ? 'Close the evidence behind ENG-41' : 'Reveal the evidence behind ENG-41';
+    if (open) { panel.hidden = false; requestAnimationFrame(function () { star.classList.add('is-open'); }); }
+    else { star.classList.remove('is-open'); hideT = setTimeout(function () { panel.hidden = true; }, reduce ? 0 : 700); }
   }
-  ub.addEventListener('click', function () { setOpen(ub.getAttribute('aria-expanded') !== 'true'); });
-  uf.addEventListener('keydown', function (e) { if (e.key === 'Escape' && uf.classList.contains('is-open')) { setOpen(false); ub.focus(); } });
+  btn.addEventListener('click', function () { setStar(btn.getAttribute('aria-expanded') !== 'true'); });
+  star.addEventListener('keydown', function (e) { if (e.key === 'Escape' && star.classList.contains('is-open')) { setStar(false); btn.focus(); } });
 })();
