@@ -104,8 +104,18 @@ define<{ issueKey: string }>('getIncidentView', true, async (p): Promise<Inciden
   return { incident, postmortem, matches };
 });
 
+/** Only issues in the incident project are incidents; anything else would be ingested by mistake. */
+async function incidentKey(p: Record<string, unknown>): Promise<string> {
+  const issueKey = str(p, 'issueKey').toUpperCase();
+  const { incidentProjectKey } = await svc.requireConfig();
+  if (!issueKey.startsWith(`${incidentProjectKey}-`)) {
+    throw new AppError('INVALID_INPUT', `${issueKey} is not in the incident project ${incidentProjectKey}. Nexora checks incidents only.`);
+  }
+  return issueKey;
+}
+
 define('runMatch', true, async (p) => {
-  const issueKey = str(p, 'issueKey');
+  const issueKey = await incidentKey(p);
   await svc.ingestIncident(issueKey);
   return svc.runMatch(issueKey);
 });
@@ -181,10 +191,10 @@ define('getTrends', true, async (p) => {
   return svc.getTrends(months);
 });
 
-define('draftActionItems', true, async (p) => svc.draftActionItems(str(p, 'issueKey')));
+define('draftActionItems', true, async (p) => svc.draftActionItems(await incidentKey(p)));
 
 define('createActionItems', true, async (p) => {
-  const issueKey = str(p, 'issueKey');
+  const issueKey = await incidentKey(p);
   const drafts = Array.isArray(p.drafts) ? (p.drafts as DraftActionItem[]) : invalid('drafts');
   if (!drafts.length || drafts.length > 10) invalid('drafts');
   for (const d of drafts) {

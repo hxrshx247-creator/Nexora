@@ -9,6 +9,8 @@ import type {
   IncidentView,
   LadderStage,
   RecurrenceMatch,
+  DigestResult,
+  DraftActionItem,
   Result,
 } from '../shared/types';
 import { DEFAULT_CONFIG } from '../shared/types';
@@ -16,6 +18,9 @@ import { DEMO_INCIDENT, SEED_ACTIONS, SEED_INCIDENTS, dueDateFrom } from '../sha
 import { computeLadder } from '../backend/services/ladder';
 import { findMatches } from '../backend/services/matcher';
 import { computeStatsFrom, sortByRisk } from '../backend/services/stats';
+import { computeTrends } from '../backend/services/trends';
+import { draftActionItems } from '../backend/services/drafts';
+import { digestTitle } from '../backend/services/digest';
 
 const SITE = 'https://shopline.atlassian.net';
 const browse = (k: string) => `${SITE}/browse/${k}`;
@@ -128,7 +133,10 @@ export function createMockBackend(opts: { configured?: boolean } = {}) {
       const svc = p.service as string | undefined;
       return sortByRisk(
         data.actions.filter(
-          (a) => (!stages?.length || stages.includes(a.stage)) && (!svc || incident(a.incidentKey)?.services.includes(svc)),
+          (a) =>
+            (!stages?.length || stages.includes(a.stage)) &&
+            (p.ineffective !== true || (a.stage === 'VERIFIED' && !!a.recurredIn?.length)) &&
+            (!svc || incident(a.incidentKey)?.services.includes(svc)),
         ),
       );
     },
@@ -141,6 +149,42 @@ export function createMockBackend(opts: { configured?: boolean } = {}) {
         .map((i) => ({ ...i, matchCount: (data.matches[i.key] ?? []).filter((m) => m.feedback !== 'dismissed').length }));
     },
     getDashboardStats: (): DashboardStats => (need(), computeStatsFrom(data.incidents, data.actions, Object.values(data.matches).flat())),
+    getTrends: (p) => {
+      need();
+      return computeTrends(data.incidents, data.actions, Object.values(data.matches).flat(), new Date().toISOString(), p.months ?? 6);
+    },
+    draftActionItems: (p): DraftActionItem[] => {
+      need();
+      const inc = incident(p.issueKey);
+      if (!inc) throw { code: 'NOT_FOUND', message: `${p.issueKey} has not been ingested yet. Press Re-check.` };
+      return draftActionItems(inc, data.incidents, data.actions);
+    },
+    createActionItems: (p) => {
+      need();
+      const inc = incident(p.issueKey)!;
+      const drafts = p.drafts as DraftActionItem[];
+      const now = new Date();
+      const created = drafts.map((d, i): ActionItem => {
+        const base = {
+          key: `ENG-${60 + data.actions.length + i}`,
+          dueDate: dueDateFrom(now, d.dueInDays),
+          jiraStatus: 'To Do',
+          isDone: false,
+          labels: ['postmortem-action'],
+          prs: [],
+          url: browse(`ENG-${60 + data.actions.length + i}`),
+        };
+        const { stage, evidence } = computeLadder(base, now.toISOString());
+        return { ...base, incidentKey: inc.key, title: d.title, ownerAccountId: d.suggestedOwnerAccountId, ownerName: d.suggestedOwnerName, stage, evidence, lastCheckedAt: now.toISOString() };
+      });
+      data.actions.push(...created);
+      inc.actionItemKeys = [...inc.actionItemKeys, ...created.map((a) => a.key)];
+      return created;
+    },
+    publishDigest: (): DigestResult => {
+      need();
+      return { pageId: '5001', url: `${SITE}/wiki/spaces/SRE/pages/5001`, title: digestTitle(new Date().toISOString()), created: true };
+    },
     syncAll: () => (need(), { incidents: data.incidents.length, postmortems: 6, actions: data.actions.length }),
   };
 

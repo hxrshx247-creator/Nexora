@@ -47,7 +47,7 @@ export function ActionCard({ a, onRefresh, busy }: { a: ActionItem; onRefresh?: 
         {a.evidence.map((e, i) => (
           <li key={i} className={e.ok ? 'ok' : 'gap'}>
             <span aria-hidden className="mark">{e.ok ? '✓' : '!'}</span>
-            {e.url && e.kind === 'pr' ? <Link href={e.url}>{e.detail}</Link> : e.detail}
+            {e.url ? <Link href={e.url}>{e.detail}</Link> : e.detail}
           </li>
         ))}
       </ul>

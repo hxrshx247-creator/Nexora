@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import type { ActionItem, DashboardStats, Incident, LadderStage } from '../../src/shared/types';
+import type { ActionItem, DashboardStats, DigestResult, Incident, LadderStage, Trends } from '../../src/shared/types';
 import { RISK_ORDER } from '../../src/shared/types';
 import { call } from './api';
 import { ErrorBox, Link, Spinner, StageBadge, useLoad } from './components';
@@ -10,13 +10,29 @@ const RISKY: LadderStage[] = ['CLOSED_NO_EVIDENCE', 'OVERDUE', 'OPEN'];
 
 export function Dashboard() {
   const [service, setService] = useState('');
-  const [onlyRisky, setOnlyRisky] = useState(true);
+  const [show, setShow] = useState<'risky' | 'ineffective' | 'all'>('risky');
   const stats = useLoad(() => call<DashboardStats>('getDashboardStats'));
   const incidents = useLoad(() => call<IncidentRow[]>('listIncidents', { limit: 50 }));
+  const trends = useLoad(() => call<Trends>('getTrends', { months: 6 }));
   const actions = useLoad(
-    () => call<ActionItem[]>('listActionItems', { stage: onlyRisky ? RISKY : undefined, service: service || undefined }),
-    [service, onlyRisky],
+    () =>
+      call<ActionItem[]>('listActionItems', {
+        stage: show === 'risky' ? RISKY : undefined,
+        ineffective: show === 'ineffective' || undefined,
+        service: service || undefined,
+      }),
+    [service, show],
   );
+  const [digest, setDigest] = useState<{ busy: boolean; result?: DigestResult | null; error?: unknown }>({ busy: false });
+
+  async function publishDigest() {
+    setDigest({ busy: true });
+    try {
+      setDigest({ busy: false, result: await call<DigestResult | null>('publishDigest') });
+    } catch (error) {
+      setDigest({ busy: false, error });
+    }
+  }
   const services = useMemo(
     () => [...new Set((incidents.data ?? []).flatMap((i) => i.services))].sort(),
     [incidents.data],
@@ -35,7 +51,16 @@ export function Dashboard() {
           <h1>Nexora reliability</h1>
           <p className="muted">Did the fixes from past incidents actually ship?</p>
         </div>
+        <button onClick={publishDigest} disabled={digest.busy} title="Writes this week's reliability digest page in the postmortem space">
+          {digest.busy ? 'Publishing…' : 'Publish weekly digest'}
+        </button>
       </header>
+      {digest.error ? <ErrorBox error={digest.error} /> : null}
+      {digest.result && (
+        <p className="notice tone-success" role="status">
+          Digest {digest.result.created ? 'published' : 'updated'}: <Link href={digest.result.url}>{digest.result.title}</Link>
+        </p>
+      )}
 
       <div className="tiles">
         <Tile label="Incidents tracked" value={String(s.incidentCount)} />
@@ -43,6 +68,7 @@ export function Dashboard() {
         <Tile label="Fixes needing attention" value={String(flagged)} tone={flagged ? 'danger' : 'success'} note="Overdue, or closed without evidence" />
         <Tile label="Fixes marked done" value={pct(s.completionRate)} note={`of ${totalActions} postmortem fixes`} />
         <Tile label="Done fixes verified" value={pct(s.verificationRate)} tone={s.verificationRate < 0.5 ? 'warning' : 'success'} note="Merged, released and checked in production" />
+        <Tile label="Fixes that did not hold" value={String(s.ineffectiveFixCount ?? 0)} tone={s.ineffectiveFixCount ? 'danger' : undefined} note="Verified, yet the failure came back" />
       </div>
 
       <section className="card">
@@ -64,11 +90,13 @@ export function Dashboard() {
       <div className="two-col">
         <section className="card grow">
           <div className="section-head">
-            <h2>{onlyRisky ? 'Fixes at risk' : 'All postmortem fixes'}</h2>
+            <h2>{show === 'risky' ? 'Fixes at risk' : show === 'ineffective' ? 'Fixes that did not hold' : 'All postmortem fixes'}</h2>
             <div className="filters">
-              <label>
-                <input type="checkbox" checked={onlyRisky} onChange={(e) => setOnlyRisky(e.target.checked)} /> Only at risk
-              </label>
+              <select value={show} onChange={(e) => setShow(e.target.value as typeof show)} aria-label="Which fixes">
+                <option value="risky">At risk</option>
+                <option value="ineffective">Did not hold</option>
+                <option value="all">All fixes</option>
+              </select>
               <select value={service} onChange={(e) => setService(e.target.value)} aria-label="Service">
                 <option value="">All services</option>
                 {services.map((x) => (
@@ -82,7 +110,9 @@ export function Dashboard() {
           ) : actions.loading && !actions.data ? (
             <Spinner />
           ) : actions.data!.length === 0 ? (
-            <p className="muted">Nothing here. Every matching fix is further up the ladder.</p>
+            <p className="muted">
+              {show === 'ineffective' ? 'No verified fix has seen its failure come back.' : 'Nothing here. Every matching fix is further up the ladder.'}
+            </p>
           ) : (
             <table className="table">
               <thead>
@@ -115,6 +145,7 @@ export function Dashboard() {
         </section>
 
         <aside className="side">
+          <TrendsCard trends={trends} />
           <section className="card">
             <h2>Services that recur</h2>
             {s.topRecurringServices.length === 0 ? (
@@ -150,9 +181,90 @@ export function Dashboard() {
           </section>
         </aside>
       </div>
+
+      <ScorecardCard trends={trends} />
     </div>
   );
 }
+
+type Loaded<T> = { data?: T; error?: unknown; loading: boolean; reload: () => void };
+
+/** Add-on 8: incidents and recurrences for the last six months, as labelled numbers with a bar for scale. */
+function TrendsCard({ trends }: { trends: Loaded<Trends> }) {
+  const t = trends.data;
+  const top = Math.max(1, ...(t?.months.map((m) => m.incidents) ?? [1]));
+  return (
+    <section className="card">
+      <h2>Last six months</h2>
+      {trends.error ? (
+        <ErrorBox error={trends.error} onRetry={trends.reload} />
+      ) : !t ? (
+        <Spinner />
+      ) : (
+        <>
+          <p className="muted small">{pct(t.recurrenceRate)} of incidents matched an earlier one.</p>
+          <ul className="months">
+            {t.months.map((m) => (
+              <li key={m.month}>
+                <span className="month">{monthLabel(m.month)}</span>
+                <span className="bar" aria-hidden>
+                  <span className="bar-all" style={{ width: `${(m.incidents / top) * 100}%` }} />
+                  <span className="bar-recur" style={{ width: `${(m.recurrences / top) * 100}%` }} />
+                </span>
+                <span className="nums">
+                  {m.incidents} <span className="muted">incident{m.incidents === 1 ? '' : 's'}</span>
+                  {m.recurrences > 0 && <span className="recur"> · {m.recurrences} recurred</span>}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}
+
+/** Add-on 8: one row per service. */
+function ScorecardCard({ trends }: { trends: Loaded<Trends> }) {
+  const rows = trends.data?.services ?? [];
+  if (!trends.data || rows.length === 0) return null;
+  return (
+    <section className="card">
+      <h2>Service scorecards</h2>
+      <table className="table">
+        <thead>
+          <tr>
+            <th>Service</th>
+            <th className="num">Incidents</th>
+            <th className="num">Recurred</th>
+            <th className="num">Fixes done</th>
+            <th className="num">On time</th>
+            <th className="num">Verified</th>
+            <th className="num">At risk</th>
+            <th className="num">Did not hold</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.service}>
+              <td><strong>{r.service}</strong></td>
+              <td className="num">{r.incidents}</td>
+              <td className="num">{r.recurrences}</td>
+              <td className="num">{pct(r.completionRate)}</td>
+              <td className="num">{r.onTimeRate === null ? '—' : pct(r.onTimeRate)}</td>
+              <td className="num">{pct(r.verificationRate)}</td>
+              <td className={`num ${r.atRisk ? 'flag-danger' : ''}`}>{r.atRisk}</td>
+              <td className={`num ${r.ineffectiveFixes ? 'flag-danger' : ''}`}>{r.ineffectiveFixes}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
+const monthLabel = (ym: string) =>
+  new Date(`${ym}-01T00:00:00Z`).toLocaleDateString(undefined, { month: 'short', year: 'numeric', timeZone: 'UTC' });
 
 function Tile({ label, value, note, tone }: { label: string; value: string; note?: string; tone?: string }) {
   return (

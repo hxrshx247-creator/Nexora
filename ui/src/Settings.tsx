@@ -21,9 +21,19 @@ export function Settings() {
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<unknown>();
   const [message, setMessage] = useState<string | null>(null);
+  // Free-text forms of the two escalation lists, parsed on save.
+  const [escalateTo, setEscalateTo] = useState('');
+  const [escalateBySvc, setEscalateBySvc] = useState('');
 
   useEffect(() => {
-    if (loaded.data) setForm(loaded.data);
+    if (!loaded.data) return;
+    setForm({ ...DEFAULT_CONFIG, ...loaded.data });
+    setEscalateTo((loaded.data.escalationAccountIds ?? []).join(', '));
+    setEscalateBySvc(
+      Object.entries(loaded.data.escalationByService ?? {})
+        .map(([svc, ids]) => `${svc}: ${ids.join(', ')}`)
+        .join('\n'),
+    );
   }, [loaded.data]);
 
   if (loaded.loading && !loaded.data) return <Spinner label="Loading settings" />;
@@ -36,7 +46,11 @@ export function Settings() {
     setError(undefined);
     setMessage(null);
     try {
-      const saved = await call<AppConfig>('saveConfig', { ...form });
+      const saved = await call<AppConfig>('saveConfig', {
+        ...form,
+        escalationAccountIds: splitIds(escalateTo),
+        escalationByService: parseByService(escalateBySvc),
+      });
       loaded.set(saved);
       setMessage(configured ? 'Settings saved.' : 'Settings saved. Press Sync now to load your existing incidents and postmortems.');
     } catch (err) {
@@ -101,6 +115,68 @@ export function Settings() {
             shared symptom or similar wording too.
           </span>
         </label>
+        <fieldset className="form-section">
+          <h2>Evidence and matching</h2>
+          <label className="field">
+            <span className="field-label">Deployment environment</span>
+            <input value={form.deploymentEnvironment ?? ''} onChange={(e) => setForm({ ...form, deploymentEnvironment: e.target.value })} placeholder="production" />
+            <span className="field-help">
+              A merged fix counts as Released once a successful GitHub deployment to this environment contains it, even without a
+              Jira release. The GitHub token needs Deployments and Contents read access.
+            </span>
+          </label>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={!!form.semanticMatching}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  semanticMatching: e.target.checked,
+                  matchThreshold: e.target.checked ? Math.max(form.matchThreshold, 0.55) : form.matchThreshold,
+                })
+              }
+            />
+            <span>
+              <strong>Smarter text matching</strong>
+              <span className="field-help"> Understands word forms and incident synonyms (db, database, postgres). It scores wording higher, so the threshold moves to 0.55.</span>
+            </span>
+          </label>
+        </fieldset>
+
+        <fieldset className="form-section">
+          <h2>Follow-up</h2>
+          <label className="field">
+            <span className="field-label">Escalate after (days)</span>
+            <input
+              type="number"
+              min={1}
+              max={90}
+              value={form.escalationDays ?? 7}
+              onChange={(e) => setForm({ ...form, escalationDays: Math.round(Number(e.target.value)) })}
+              style={{ maxWidth: 120 }}
+            />
+            <span className="field-help">Owners are nudged first. A fix still overdue or closed without evidence this many days later is escalated once.</span>
+          </label>
+          <label className="field">
+            <span className="field-label">Escalate to</span>
+            <input className="mono" value={escalateTo} onChange={(e) => setEscalateTo(e.target.value)} placeholder="Atlassian account ids, comma separated" />
+            <span className="field-help">Usually engineering managers. Find an account id in the person's Jira profile URL.</span>
+          </label>
+          <label className="field">
+            <span className="field-label">Escalate per service (optional)</span>
+            <textarea className="mono" rows={3} value={escalateBySvc} onChange={(e) => setEscalateBySvc(e.target.value)} placeholder={'payments-api: 5b10ac8d82e05b22cc7d4ef5\nauth-service: 5b10a2844c20165700ede21g'} />
+            <span className="field-help">One line per service. These people are used instead of the list above for that service.</span>
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={form.digestEnabled !== false} onChange={(e) => setForm({ ...form, digestEnabled: e.target.checked })} />
+            <span>
+              <strong>Weekly reliability digest</strong>
+              <span className="field-help"> Each week, a page in the postmortem space lists new recurrences, fixes at risk and fixes that did not hold.</span>
+            </span>
+          </label>
+        </fieldset>
+
         {error ? <ErrorBox error={error} /> : null}
         {message && <p className="notice tone-success" role="status">{message}</p>}
         <div className="form-actions">
@@ -113,4 +189,18 @@ export function Settings() {
       </form>
     </div>
   );
+}
+
+const splitIds = (s: string) => s.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
+
+/** "payments-api: id1, id2" lines into { 'payments-api': ['id1', 'id2'] }. */
+function parseByService(text: string): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const line of text.split('\n')) {
+    const i = line.indexOf(':');
+    if (i < 1) continue;
+    const ids = splitIds(line.slice(i + 1));
+    if (ids.length) out[line.slice(0, i).trim().toLowerCase()] = ids;
+  }
+  return out;
 }

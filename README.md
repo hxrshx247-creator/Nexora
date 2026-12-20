@@ -31,7 +31,7 @@ Built for Codegeist 2026 (Apps for Software Teams; bonus targets Best Agents and
 
 ## Add-on features (backend)
 
-All of these run in the backend today. None has a screen yet; the resolvers and Rovo actions below are ready for the UI.
+All of these run in the backend, and the screens use them: the panel shows fixes that did not hold and suggested fixes to approve; the dashboard has trends, service scorecards, a "Did not hold" filter and a Publish weekly digest button; settings has the add-on options.
 
 | # | Feature | How it works | Where |
 | --- | --- | --- | --- |

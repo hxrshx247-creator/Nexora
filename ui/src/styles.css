@@ -202,3 +202,31 @@ select, input:not([type='checkbox']):not([type='range']) {
 .tone-edge-discovery { border-left-color: var(--discovery-bold); }
 .seg.tone-discovery, .swatch.tone-discovery { background: var(--discovery-bold); }
 .ladder li.current.tone-discovery .dot { background: var(--discovery-bold); border-color: var(--discovery-bold); }
+
+/* ---- Add-ons: drafts, trends, scorecards, settings sections ---- */
+.drafts { margin-top: 12px; }
+.draft-list { list-style: none; padding: 0; margin: 12px 0 0; display: grid; gap: 8px; }
+.draft-list li { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--border); border-radius: 4px; }
+.draft-list li.off { opacity: 0.55; }
+.draft-list input[type='checkbox'] { margin-top: 8px; }
+.draft-body { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.draft-title { width: 100%; font: inherit; font-weight: 600; padding: 4px 6px; border: 1px solid transparent; border-radius: 3px; background: transparent; color: var(--text); }
+.draft-title:hover, .draft-title:focus { border-color: var(--border); background: var(--raised); }
+.draft-days { width: 4.5em; font: inherit; padding: 0 4px; }
+.months { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 6px; }
+.months li { display: grid; grid-template-columns: 68px 1fr; grid-template-rows: auto auto; column-gap: 8px; font-size: 12px; }
+.months .month { grid-row: span 2; color: var(--text-subtle); font-weight: 600; align-self: center; }
+.months .bar { position: relative; height: 8px; background: var(--surface-sunken); border-radius: 4px; overflow: hidden; margin-top: 3px; }
+.months .bar span { position: absolute; inset: 0 auto 0 0; border-radius: 4px; }
+.months .bar-all { background: var(--neutral-bold); opacity: 0.35; }
+.months .bar-recur { background: var(--danger-bold); }
+.months .recur { color: var(--danger-text); }
+.table th.num, .table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.table td.flag-danger { color: var(--danger-text); font-weight: 700; }
+.dashboard > .card:last-child { margin-top: 16px; }
+.form-section { border: 0; border-top: 1px solid var(--border); margin: 8px 0 0; padding: 16px 0 0; min-width: 0; display: grid; gap: 14px; }
+.field textarea { font: inherit; padding: 6px 8px; border: 1px solid var(--border-input, var(--border)); border-radius: 3px; background: var(--raised); color: var(--text); }
+.form-section h2 { font-size: 14px; }
+.check { display: flex; gap: 8px; align-items: flex-start; }
+.check input { margin-top: 3px; }
+textarea.mono, input.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }

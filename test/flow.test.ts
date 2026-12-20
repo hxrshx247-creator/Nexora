@@ -503,3 +503,21 @@ describe('personal data (Marketplace privacy rules)', () => {
     expect(after.escalationByService).toEqual({});
   });
 });
+
+describe('resolver guards', () => {
+  it('Check now on a fix issue does not ingest it as an incident', async () => {
+    await flowSeed();
+    const core = await import('../src/backend/services/core');
+    const storage = await import('../src/backend/storage');
+    await core.syncAll();
+    const { handler } = await import('../src/backend/resolvers');
+    const call = (functionKey: string, payload: unknown) => (handler as any)({ call: { functionKey, payload }, context: {} });
+    expect((await call('runMatch', { issueKey: 'ENG-41' })).error).toEqual({
+      code: 'INVALID_INPUT',
+      message: 'ENG-41 is not in the incident project INC. Nexora checks incidents only.',
+    });
+    expect((await call('draftActionItems', { issueKey: 'ENG-41' })).error.code).toBe('INVALID_INPUT');
+    expect((await storage.listIncidentsStored()).map((i) => i.key)).not.toContain('ENG-41');
+    expect((await call('runMatch', { issueKey: 'inc-3' })).ok).toBe(true);
+  });
+});
