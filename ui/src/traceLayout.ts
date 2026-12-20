@@ -2,13 +2,14 @@
 import type { IncidentRow } from '../../src/shared/types';
 
 const DAY = 86_400_000;
+const keyNum = (k: string) => Number(k.split('-').pop()) || 0;
 
 /** "after 9 months", "after 12 days", "the same day". */
 export function gapText(fromIso?: string, toIso?: string): string | undefined {
   if (!fromIso || !toIso) return undefined;
   const days = Math.round((Date.parse(toIso) - Date.parse(fromIso)) / DAY);
   if (!Number.isFinite(days) || days < 0) return undefined;
-  if (days === 0) return 'the same day';
+  if (days === 0) return undefined; // same day: nothing worth saying, and a fresh demo site has only that
   if (days < 45) return `after ${days} day${days === 1 ? '' : 's'}`;
   const months = Math.round(days / 30.44);
   if (months < 24) return `after ${months} months`;
@@ -25,16 +26,20 @@ export interface StripLayout {
 export function stripLayout(rows: IncidentRow[]): StripLayout {
   const dated = rows.filter((r) => Number.isFinite(Date.parse(r.occurredAt)));
   if (!dated.length) return { nodes: [], arcs: [], ticks: [] };
+  // Oldest first; same-time incidents keep their key order (INC-2 before INC-10).
+  dated.sort((a, b) => Date.parse(a.occurredAt) - Date.parse(b.occurredAt) || keyNum(a.key) - keyNum(b.key));
   const times = dated.map((r) => Date.parse(r.occurredAt));
-  let lo = Math.min(...times);
-  let hi = Math.max(...times);
-  if (hi - lo < 14 * DAY) {
-    lo -= 7 * DAY;
-    hi += 7 * DAY;
-  }
+  const lo = times[0];
+  const hi = times[times.length - 1];
   const PAD = 3;
-  const xOf = (t: number) => PAD + ((t - lo) / (hi - lo)) * (100 - 2 * PAD);
-  const pos = new Map(dated.map((r) => [r.key, xOf(Date.parse(r.occurredAt))]));
+  // Spread over less than a month (e.g. a freshly seeded site): space incidents evenly in order instead,
+  // or they would all sit on one spot. Then there are no month ticks, since x is no longer time.
+  const byRank = hi - lo < 30 * DAY;
+  const span = 100 - 2 * PAD;
+  const xOf = (t: number) => PAD + ((t - lo) / (hi - lo)) * span;
+  const pos = new Map(
+    dated.map((r, i) => [r.key, byRank ? PAD + (dated.length > 1 ? (i / (dated.length - 1)) * span : span / 2) : xOf(times[i])]),
+  );
   const linked = new Set<string>();
   const arcs: StripLayout['arcs'] = [];
   for (const r of dated) {
@@ -47,7 +52,7 @@ export function stripLayout(rows: IncidentRow[]): StripLayout {
     }
   }
   const ticks: StripLayout['ticks'] = [];
-  const d = new Date(lo);
+  const d = new Date(byRank ? hi + 1 : lo);
   const cursor = new Date(d.getFullYear(), d.getMonth() + 1, 1);
   const months: Date[] = [];
   while (cursor.getTime() <= hi) {
