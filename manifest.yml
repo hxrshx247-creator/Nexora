@@ -1,7 +1,7 @@
 # Nexora: finds recurring incidents and checks whether their postmortem fixes actually shipped.
-# After `forge register`, the app id below is filled in for you.
+# The app id below is from `forge register`. If you fork this, run `forge register` to get your own.
 app:
-  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
+  id: ari:cloud:ecosystem::app/70a3081a-7c64-4d27-b213-1c5b851a2213
   runtime:
     name: nodejs22.x
 
@@ -65,7 +65,8 @@ modules:
   rovo:agent:
     - key: nexora-recurrence-investigator
       name: Recurrence Investigator
-      description: Tells you whether an incident has happened before and whether the fixes from last time actually shipped.
+      description: Tells you whether an incident has happened before and whether the
+        fixes from last time actually shipped.
       prompt: |
         You are the Recurrence Investigator for Nexora. You help engineers find out whether an
         incident has happened before, and whether the fixes promised in past postmortems shipped.
@@ -118,7 +119,8 @@ modules:
       name: Find similar incidents
       function: rovo-find-similar
       actionVerb: GET
-      description: Finds past incidents that look like the given incident, with match scores, reasons and the past fixes that are not verified.
+      description: Finds past incidents that look like the given incident, with match
+        scores, reasons and the past fixes that are not verified.
       inputs:
         issueKey:
           title: Incident key
@@ -129,7 +131,8 @@ modules:
       name: Get fix status
       function: rovo-fix-status
       actionVerb: GET
-      description: Lists the postmortem action items of an incident with their evidence ladder stage and the evidence behind it.
+      description: Lists the postmortem action items of an incident with their
+        evidence ladder stage and the evidence behind it.
       inputs:
         issueKey:
           title: Incident key
@@ -140,19 +143,23 @@ modules:
       name: List unverified fixes
       function: rovo-unverified
       actionVerb: GET
-      description: Lists postmortem fixes that are closed without evidence, overdue or still open, riskiest first. Optionally for one service.
+      description: Lists postmortem fixes that are closed without evidence, overdue or
+        still open, riskiest first. Optionally for one service.
       inputs:
         service:
           title: Service
           type: string
           required: false
-          description: A service (Jira component) such as payments-api. Leave empty for all services.
+          description: A service (Jira component) such as payments-api. Leave empty for
+            all services.
 
     - key: get-reliability-trends
       name: Get reliability trends
       function: rovo-trends
       actionVerb: GET
-      description: Incidents and recurrences by month, and a scorecard per service (completion, on-time, verification, fixes at risk, fixes that did not hold).
+      description: Incidents and recurrences by month, and a scorecard per service
+        (completion, on-time, verification, fixes at risk, fixes that did not
+        hold).
       inputs:
         months:
           title: Months
@@ -168,7 +175,8 @@ modules:
       name: Draft action items
       function: rovo-drafts
       actionVerb: GET
-      description: Suggests postmortem action items for an incident from its root cause, with a suggested owner and due date. Creates nothing.
+      description: Suggests postmortem action items for an incident from its root
+        cause, with a suggested owner and due date. Creates nothing.
       inputs:
         issueKey:
           title: Incident key
@@ -183,7 +191,9 @@ modules:
       name: Nexora find similar incidents
       function: mcp-find-similar
       actionVerb: GET
-      description: Has this incident happened before? Lists past incidents that look like it, with the score, the reasons and the fixes from then that never got verified.
+      description: Has this incident happened before? Lists past incidents that look
+        like it, with the score, the reasons and the fixes from then that never
+        got verified.
       inputs:
         issueKey:
           title: Incident key
@@ -194,7 +204,9 @@ modules:
       name: Nexora get fix status
       function: mcp-fix-status
       actionVerb: GET
-      description: Did we fix it? Shows each postmortem fix of an incident on the evidence ladder (open, overdue, closed without evidence, merged, released, verified) with the evidence.
+      description: Did we fix it? Shows each postmortem fix of an incident on the
+        evidence ladder (open, overdue, closed without evidence, merged,
+        released, verified) with the evidence.
       inputs:
         issueKey:
           title: Incident key
@@ -205,18 +217,23 @@ modules:
       name: Nexora list unverified fixes
       function: mcp-unverified
       actionVerb: GET
-      description: Lists postmortem fixes with no evidence they shipped, riskiest first, and verified fixes whose failure came back. Optionally for one service.
+      description: Lists postmortem fixes with no evidence they shipped, riskiest
+        first, and verified fixes whose failure came back. Optionally for one
+        service.
       inputs:
         service:
           title: Service
           type: string
           required: false
-          description: A service (Jira component) such as payments-api. Leave empty for all services.
+          description: A service (Jira component) such as payments-api. Leave empty for
+            all services.
     - key: nexora-get-reliability-trends
       name: Nexora get reliability trends
       function: mcp-trends
       actionVerb: GET
-      description: Incidents and recurrences by month, and a scorecard per service for completion, on-time, verification, fixes at risk and fixes that did not hold.
+      description: Incidents and recurrences by month, and a scorecard per service for
+        completion, on-time, verification, fixes at risk and fixes that did not
+        hold.
       inputs:
         months:
           title: Months
@@ -232,7 +249,8 @@ modules:
       name: Nexora draft action items
       function: mcp-drafts
       actionVerb: GET
-      description: Suggests postmortem action items for an incident from its root cause, with an owner and due date. Creates nothing.
+      description: Suggests postmortem action items for an incident from its root
+        cause, with an owner and due date. Creates nothing.
       inputs:
         issueKey:
           title: Incident key
@@ -299,4 +317,6 @@ permissions:
   external:
     fetch:
       backend:
-        - api.github.com
+        # Only repo names, PR numbers and commit SHAs are sent, to read PR and deployment state.
+        - address: api.github.com
+          inScopeEUD: false
