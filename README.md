@@ -16,7 +16,7 @@ No command line needed. You need an Atlassian Cloud site with Jira and Confluenc
 1. Create two **company-managed** Jira projects with keys `INC` and `ENG`, and a Confluence space with key `SRE`.
 2. Install Nexora from the installation link on the Devpost page, for **Jira** and for **Confluence**.
 3. In Jira, open **Settings → Apps → Nexora settings**. Fix the space key if Confluence gave it another one.
-   Set **GitHub repository** to `hxrshx247-creator/shopline-platform` (public demo repo). **Save**.
+   Set **GitHub repository** to `hxrshx247-creator/Nexora` (this repo: its demo PRs #1–#6 target the `demo` branch). **Save**.
 4. Click **Load demo data**. It creates 11 fixes, 6 past incidents and 6 postmortem pages, then syncs (about a minute).
 5. Create an issue in INC: *Checkout requests timing out at peak*, component **payments-api**, labels **timeout** and
    **db-pool**. Open it: Nexora matches the past checkout-timeout incident at about 0.88 and comments that one of its
@@ -111,7 +111,8 @@ screens on mock data at the address it prints (use the links at the top to switc
 
 ### 3. GitHub demo repo (for the merged PRs)
 
-The quickest path: use the public demo repo `hxrshx247-creator/shopline-platform`, whose PRs already exist.
+The quickest path: use this repo, `hxrshx247-creator/Nexora`. Its demo PRs (#1–#6, branches `nexora-demo/eng-*`)
+already exist and merge into a separate `demo` branch, never `main`.
 Set `GITHUB_REPO` to it and leave both tokens empty: the seed script (and **Load demo data**) find the PRs by branch.
 
 To make your own demo repo instead:
