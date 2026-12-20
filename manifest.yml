@@ -304,6 +304,7 @@ permissions:
   scopes:
     - read:jira-work
     - write:jira-work
+    - manage:jira-project # demo data only: components and versions
     - read:jira-user
     - storage:app
     - read:page:confluence

@@ -64,7 +64,7 @@ async function gh<T = any>(method: string, path: string, body?: unknown): Promis
   const res = await fetch(`https://api.github.com${path}`, {
     method,
     headers: {
-      Authorization: `Bearer ${GH_TOKEN}`,
+      ...(GH_TOKEN ? { Authorization: `Bearer ${GH_TOKEN}` } : {}),
       Accept: 'application/vnd.github+json',
       'X-GitHub-Api-Version': '2022-11-28',
       'User-Agent': 'nexora-seed',
@@ -137,12 +137,14 @@ async function ensureVersions(): Promise<Record<string, string>> {
 async function ensurePr(a: SeedAction): Promise<string | undefined> {
   if (!a.pr) return undefined;
   if (state.prs[a.key]) return state.prs[a.key];
-  if (!REPO || !GH_TOKEN) return undefined;
+  if (!REPO) return undefined;
   const branch = `nexora-demo/${a.key.toLowerCase()}`;
   const [owner] = REPO.split('/');
-  const repo = await gh<{ default_branch: string }>('GET', `/repos/${REPO}`);
+  // A public demo repo whose PRs already exist needs no token: just find them by branch.
   const existing = await gh<{ html_url: string }[]>('GET', `/repos/${REPO}/pulls?state=all&head=${owner}:${branch}`);
   if (existing[0]) return (state.prs[a.key] = existing[0].html_url);
+  if (!GH_TOKEN) return undefined;
+  const repo = await gh<{ default_branch: string }>('GET', `/repos/${REPO}`);
 
   const base = await gh<{ object: { sha: string } }>('GET', `/repos/${REPO}/git/ref/heads/${repo.default_branch}`);
   await gh('POST', `/repos/${REPO}/git/refs`, { ref: `refs/heads/${branch}`, sha: base.object.sha }).catch(() => undefined);
@@ -196,7 +198,7 @@ async function createActions(me: string, versionIds: Record<string, string>) {
       continue;
     }
     const prUrl = await ensurePr(a);
-    if (a.pr && !prUrl) console.warn(`  ! ${a.key}: no GitHub repo/token, so its PR is skipped and it will land as CLOSED_NO_EVIDENCE`);
+    if (a.pr && !prUrl) console.warn(`  ! ${a.key}: no demo PR found, so it will land as CLOSED_NO_EVIDENCE`);
     const labels = [DEFAULT_CONFIG.actionLabel, ...(a.verified ? ['verified'] : [])];
     const fv = a.fixVersion === 'released' ? RELEASED_VERSION : a.fixVersion === 'unreleased' ? UNRELEASED_VERSION : undefined;
     const created = await atl<{ key: string }>('POST', '/rest/api/3/issue', {
@@ -284,7 +286,8 @@ async function createPostmortems() {
 
 async function main() {
   console.log(`Seeding ${SITE}  (incidents ${INC}, actions ${ENG}, space ${SPACE}${REPO ? `, repo ${REPO}` : ''})`);
-  if (!GH_TOKEN || !REPO) console.warn('! GITHUB_REPO or GITHUB_SEED_TOKEN is not set, so no demo PRs will be created.');
+  if (!REPO) console.warn('! GITHUB_REPO is not set, so no demo PRs will be linked.');
+  else if (!GH_TOKEN) console.warn('! GITHUB_SEED_TOKEN is not set: existing demo PRs are linked, but none are created.');
   await checkProjects();
   const me = (await atl<{ accountId: string }>('GET', '/rest/api/3/myself')).accountId;
 

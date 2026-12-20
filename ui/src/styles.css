@@ -230,3 +230,6 @@ select, input:not([type='checkbox']):not([type='range']) {
 .check { display: flex; gap: 8px; align-items: flex-start; }
 .check input { margin-top: 3px; }
 textarea.mono, input.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.demo-card { margin-top: 16px; }
+.demo-card h2 { font-size: 14px; }
+.demo-log { max-height: 160px; overflow: auto; margin: 0; padding-left: 18px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }

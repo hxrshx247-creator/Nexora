@@ -6,6 +6,7 @@ import * as store from './storage';
 import * as svc from './services/core';
 import { AppError } from './errors';
 import { sortByRisk } from './services/stats';
+import { loadDemoStep } from './services/demo';
 
 const resolver = new Resolver();
 
@@ -25,11 +26,15 @@ async function wrap<T>(fn: () => Promise<T>): Promise<Result<T>> {
   }
 }
 
-function define<P>(name: string, needsConfig: boolean, fn: (payload: P & Record<string, unknown>) => Promise<unknown>) {
-  resolver.define(name, ({ payload }) =>
+function define<P>(
+  name: string,
+  needsConfig: boolean,
+  fn: (payload: P & Record<string, unknown>, accountId?: string) => Promise<unknown>,
+) {
+  resolver.define(name, ({ payload, context }) =>
     wrap(async () => {
       if (needsConfig) await svc.requireConfig();
-      return fn((payload ?? {}) as P & Record<string, unknown>);
+      return fn((payload ?? {}) as P & Record<string, unknown>, (context as { accountId?: string } | undefined)?.accountId);
     }),
   );
 }
@@ -207,5 +212,8 @@ define('createActionItems', true, async (p) => {
 define('publishDigest', true, async () => svc.publishDigest(true));
 
 define('syncAll', true, () => svc.syncAll());
+
+/** One resumable step of "Load demo data". The UI calls it until done, then runs syncAll. */
+define('loadDemoData', true, async (_p, accountId) => loadDemoStep(await svc.requireConfig(), accountId));
 
 export const handler = resolver.getDefinitions();

@@ -38,11 +38,12 @@ const digestPages = new Map<string, { id: string; title: string; storage: string
 const deployments: { id: number; sha: string; state: string; created_at: string }[] = [];
 const ancestry = new Map<string, string[]>(); // deployed sha -> shas it contains
 const userDenied = new Set<string>(); // issue or project keys the calling user cannot open
-const appBlocked = { on: false };
+const appBlocked = { on: false }; // Forge blocks asApp for MCP-invoked actions
 const searchIndex = { lagging: false }; // a new site whose Confluence search has not indexed the pages yet
 const closedAccounts = new Set<string>(); // accounts the privacy API reports as closed
-const reportedAccounts: { accountId: string; updatedAt: string }[][] = []; // Forge blocks asApp for MCP-invoked actions
+const reportedAccounts: { accountId: string; updatedAt: string }[][] = [];
 let clock = Date.parse('2026-03-01T00:00:00Z');
+const versions: { id: string; name: string; released: boolean }[] = [];
 
 function makeIssue(key: string, f: Partial<Issue>) {
   issues.set(key, {
@@ -61,6 +62,24 @@ const notFound = () => ({ ok: false, status: 404, json: async () => ({}), text: 
 
 function jiraHandler(path: string, init?: { method?: string; body?: string }) {
   let m: RegExpMatchArray | null;
+  const post = init?.method === 'POST';
+  if ((m = path.match(/^\/rest\/api\/3\/project\/([A-Z]+)$/))) return ok({ id: m[1] === 'ENG' ? '200' : '100', key: m[1] });
+  if (path === '/rest/api/3/project/ENG/versions') return ok(versions);
+  if (path === '/rest/api/3/version' && post) {
+    const b = JSON.parse(init!.body!);
+    const v = { id: String(900 + versions.length), name: b.name, released: b.released };
+    versions.push(v);
+    return ok(v);
+  }
+  if ((m = path.match(/^\/rest\/api\/3\/issue\/([A-Z]+-\d+)\/transitions$/))) {
+    if (!post) return ok({ transitions: [{ id: '31', to: { statusCategory: { key: 'done' } } }] });
+    issues.get(m[1]!)!.fields.status = { name: 'Done', statusCategory: { key: 'done' } };
+    return ok(undefined);
+  }
+  if ((m = path.match(/^\/rest\/api\/3\/issue\/([A-Z]+-\d+)\/remotelink$/)) && post) {
+    remoteLinks.set(m[1]!, [...(remoteLinks.get(m[1]!) ?? []), JSON.parse(init!.body!).object.url]);
+    return ok({});
+  }
   if (path === '/rest/api/3/serverInfo') return ok({ baseUrl: SITE });
   if ((m = path.match(/^\/rest\/api\/3\/project\/(\w+)\/components$/))) return ok(['payments-api', 'auth-service', 'notifications-worker'].map((name) => ({ name })));
   if (path.match(/^\/rest\/api\/3\/issue\/createmeta\/\w+\/issuetypes$/)) return ok({ issueTypes: [{ id: '1', name: 'Task' }, { id: '2', name: 'Incident' }] });
@@ -76,6 +95,7 @@ function jiraHandler(path: string, init?: { method?: string; body?: string }) {
     const key = `${project}-${n}`;
     makeIssue(key, {
       summary: f.summary, description: f.description, components: f.components ?? [], labels: f.labels ?? [], duedate: f.duedate ?? null,
+      fixVersions: (f.fixVersions ?? []).map((fv: { id: string }) => versions.find((v) => v.id === fv.id)),
       assignee: f.assignee ? { accountId: f.assignee.accountId, displayName: 'Assigned' } : null,
     });
     return ok({ key });
@@ -97,6 +117,12 @@ function jiraHandler(path: string, init?: { method?: string; body?: string }) {
 }
 function confluenceHandler(path: string, init?: { method?: string; body?: string }) {
   let m: RegExpMatchArray | null;
+  if ((m = path.match(/^\/wiki\/rest\/api\/content\/(\d+)\/label$/)) && init?.method === 'POST') {
+    const d = digestPages.get(m[1]!)!;
+    pages.set(m[1]!, { title: d.title, storage: d.storage, labels: JSON.parse(init.body!).map((l: { name: string }) => l.name) });
+    digestPages.delete(m[1]!);
+    return ok([]);
+  }
   if (path === '/wiki/api/v2/spaces/9/pages?limit=250&status=current') return ok({ results: [...pages.keys(), ...digestPages.keys()].map((id) => ({ id })), _links: {} });
   if (path === '/wiki/api/v2/spaces?keys=SRE') return ok({ results: [{ id: '9' }] });
   if ((m = path.match(/^\/wiki\/api\/v2\/spaces\/9\/pages\?title=(.+)&limit=1$/))) {
@@ -105,7 +131,7 @@ function confluenceHandler(path: string, init?: { method?: string; body?: string
   }
   if (path === '/wiki/api/v2/pages' && init?.method === 'POST') {
     const b = JSON.parse(init.body!);
-    const id = String(5000 + digestPages.size);
+    const id = String(5000 + digestPages.size + pages.size);
     digestPages.set(id, { id, title: b.title, storage: b.body.value, version: 1 });
     return ok({ id, _links: { webui: `/spaces/SRE/pages/${id}`, base: `${SITE}/wiki` } });
   }
@@ -200,7 +226,7 @@ const flowSeed = async () => {
 beforeEach(() => {
   db.clear(); issues.clear(); remoteLinks.clear(); pages.clear(); prs.clear(); comments.length = 0;
   issueLinks.length = 0; digestPages.clear(); deployments.length = 0; ancestry.clear();
-  userDenied.clear(); appBlocked.on = false; searchIndex.lagging = false; closedAccounts.clear(); reportedAccounts.length = 0;
+  userDenied.clear(); appBlocked.on = false; versions.length = 0; searchIndex.lagging = false; closedAccounts.clear(); reportedAccounts.length = 0;
   vi.setSystemTime(new Date('2026-12-21T10:00:00Z'));
 });
 
@@ -534,5 +560,32 @@ describe('new site', () => {
     const core = await import('../src/backend/services/core');
     const r = await core.syncAll();
     expect(r).toEqual({ incidents: 6, postmortems: 6, actions: 11 });
+  });
+});
+
+describe('Load demo data (Settings)', () => {
+  it('builds the demo in resumable steps, links demo PRs, then syncs like the seed script', async () => {
+    const { setConfig } = await import('../src/backend/storage');
+    const config = { ...DEFAULT_CONFIG, prRepo: 'shopline/platform' };
+    await setConfig(config);
+    const demo = await import('../src/backend/services/demo');
+    let t = 0;
+    const now = () => (t += 1000); // every call "takes" a second, so a step stops after ~15
+    let steps = 0;
+    let p;
+    do {
+      p = await demo.loadDemoStep(config, 'acc-judge', now);
+      steps++;
+    } while (!p.done && steps < 20);
+    expect(p.done).toBe(true);
+    expect(steps).toBeGreaterThan(1);
+    expect(p.counts).toEqual({ fixes: 11, incidents: 6, pages: 6 });
+    expect(versions.map((v) => v.name)).toEqual(['2026.11', '2027.01']);
+    // A second run makes nothing new.
+    expect((await demo.loadDemoStep(config, 'acc-judge')).created).toEqual([]);
+    const core = await import('../src/backend/services/core');
+    expect(await core.syncAll()).toEqual({ incidents: 6, postmortems: 6, actions: 11 });
+    const stats = await core.computeStats();
+    expect(stats.actionsByStage.CLOSED_NO_EVIDENCE).toBeGreaterThan(0);
   });
 });

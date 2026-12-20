@@ -6,7 +6,24 @@ marked **Done** is not proof: Nexora follows each fix up an evidence ladder
 (Open → Done → Merged → Released → Verified) by reading PR state from GitHub, and flags
 **Closed without evidence** when a fix was closed with no merged PR.
 
-Built for Codegeist 2026 (Apps for Software Teams; bonus targets Best Agents and Teamwork Graph).
+Built for Codegeist 2026 (Software teams; bonus: Best app with Atlassian MCP). It also ships a
+Rovo agent, and its MCP tools come with an agent skill file: [`skills/nexora/SKILL.md`](skills/nexora/SKILL.md).
+
+## Try it (judges)
+
+No command line needed. You need an Atlassian Cloud site with Jira and Confluence (Rovo optional).
+
+1. Create two **company-managed** Jira projects with keys `INC` and `ENG`, and a Confluence space with key `SRE`.
+2. Install Nexora from the installation link on the Devpost page, for **Jira** and for **Confluence**.
+3. In Jira, open **Settings → Apps → Nexora settings**. Fix the space key if Confluence gave it another one.
+   Set **GitHub repository** to `hxrshx247-creator/shopline-platform` (public demo repo). **Save**.
+4. Click **Load demo data**. It creates 11 fixes, 6 past incidents and 6 postmortem pages, then syncs (about a minute).
+5. Create an issue in INC: *Checkout requests timing out at peak*, component **payments-api**, labels **timeout** and
+   **db-pool**. Open it: Nexora matches the past checkout-timeout incident at about 0.88 and comments that one of its
+   fixes was closed with no merged PR and the other is overdue.
+6. Then try **Notify owners**, **Suggested fixes**, the dashboard (**Apps → Nexora**), the **Recurrence Investigator**
+   agent in Rovo, and the MCP tools (`https://mcp.atlassian.com/forge/70a3081a-7c64-4d27-b213-1c5b851a2213`, once a
+   site admin enables Nexora under Connected apps).
 
 ## What's in here
 
@@ -20,13 +37,17 @@ Built for Codegeist 2026 (Apps for Software Teams; bonus targets Best Agents and
 | `src/backend/services/comment.ts` | The recurrence comment and the daily nudge, in Jira's ADF |
 | `src/backend/services/core.ts` | Shared services: ingest, refresh, match, alert, stats, sync, daily check |
 | `src/backend/clients/` | Jira, Confluence and GitHub calls |
-| `src/backend/resolvers.ts` | The 11 Custom UI resolvers, all returning `Result<T>` |
+| `src/backend/resolvers.ts` | The Custom UI resolvers, all returning `Result<T>` |
 | `src/backend/triggers.ts` | Issue created/updated, page created/updated, daily check |
-| `src/backend/rovo.ts` | The three Rovo actions for the Recurrence Investigator agent |
+| `src/backend/rovo.ts` | The five Rovo actions for the Recurrence Investigator agent |
+| `src/backend/mcp.ts` | The five MCP tools (`rovo:mcp`), answered as the caller |
+| `src/backend/services/demo.ts` | **Load demo data**: the seed, run from the settings page in resumable steps |
+| `skills/nexora/SKILL.md` | Agent skill for the MCP tools |
+| `docs/marketplace-listing.md` | Marketplace listing kit |
 | `scripts/seed.ts` | Fills a site with the demo data through the REST APIs |
 | `ui/` | Custom UI (React + Vite): incident panel, reliability dashboard and settings, one bundle for all three |
 | `src/frontend/mocks.ts` | Mock resolvers built from the seed data, so the UI runs in a plain browser |
-| `test/` | 76 tests, including the full flow and every add-on against a fake Jira, Confluence and GitHub |
+| `test/` | 84 tests, including the full flow, every add-on, the MCP tools and the demo loader against a fake Jira, Confluence and GitHub |
 | `website/` | The public Nexora website: static HTML, CSS and JS, separate from the Forge app ([its README](website/README.md)) |
 
 ## Add-on features (backend)
@@ -90,10 +111,16 @@ screens on mock data at the address it prints (use the links at the top to switc
 
 ### 3. GitHub demo repo (for the merged PRs)
 
-1. Create a repo, for example `nexora-demo`, with a README so it has a `main` branch.
-2. Make **two** fine-grained tokens at <https://github.com/settings/personal-access-tokens>, both limited to that one repo:
-   - **App token:** Pull requests → *Read-only*. Nexora uses this one.
-   - **Seed token:** Contents and Pull requests → *Read and write*. Only the seed script uses it. Delete it after seeding.
+The quickest path: use the public demo repo `hxrshx247-creator/shopline-platform`, whose PRs already exist.
+Set `GITHUB_REPO` to it and leave both tokens empty: the seed script (and **Load demo data**) find the PRs by branch.
+
+To make your own demo repo instead:
+
+1. Create a public repo with a README so it has a `main` branch.
+2. Make a fine-grained **seed token** at <https://github.com/settings/personal-access-tokens>, limited to that repo,
+   with Contents and Pull requests → *Read and write*. Only the seed script uses it. Delete it after seeding.
+3. For a private repo, also make a read-only **app token** (Pull requests, Deployments and Contents → *Read-only*)
+   and store it with `forge variables set --encrypt GITHUB_TOKEN`.
 
 ### 4. Deploy and install the app (before seeding)
 

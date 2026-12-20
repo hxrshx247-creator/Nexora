@@ -185,6 +185,7 @@ export function createMockBackend(opts: { configured?: boolean } = {}) {
       need();
       return { pageId: '5001', url: `${SITE}/wiki/spaces/SRE/pages/5001`, title: digestTitle(new Date().toISOString()), created: true };
     },
+    loadDemoData: () => (need(), { done: true, created: ['ENG-1 Validate full chain before cert rotation', 'INC-1 Login failures after cert rotation', 'Postmortem page: Postmortem: INC-1 Login failures after cert rotation'], counts: { fixes: 11, incidents: 6, pages: 6 } }),
     syncAll: () => (need(), { incidents: data.incidents.length, postmortems: 6, actions: data.actions.length }),
   };
 

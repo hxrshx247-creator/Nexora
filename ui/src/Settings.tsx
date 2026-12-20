@@ -60,6 +60,29 @@ export function Settings() {
     }
   }
 
+  const [demo, setDemo] = useState<{ busy: boolean; lines: string[]; done?: boolean }>({ busy: false, lines: [] });
+  async function loadDemo() {
+    setDemo({ busy: true, lines: [] });
+    setError(undefined);
+    setMessage(null);
+    try {
+      // The backend works in steps that fit the Forge time limit; keep calling until it is done.
+      for (let i = 0; i < 20; i++) {
+        const p = await call<{ done: boolean; created: string[]; counts: { fixes: number; incidents: number; pages: number } }>('loadDemoData');
+        setDemo((d) => ({ ...d, lines: [...d.lines, ...p.created] }));
+        if (p.done) break;
+      }
+      const r = await call<{ incidents: number; postmortems: number; actions: number }>('syncAll');
+      setDemo((d) => ({ ...d, busy: false, done: true }));
+      setMessage(
+        `Demo ready: ${r.incidents} incidents, ${r.postmortems} postmortems and ${r.actions} fixes. Now create the demo incident: "Checkout requests timing out at peak", component payments-api, labels timeout and db-pool.`,
+      );
+    } catch (err) {
+      setDemo((d) => ({ ...d, busy: false }));
+      setError(err);
+    }
+  }
+
   async function sync() {
     setSyncing(true);
     setError(undefined);
@@ -187,6 +210,31 @@ export function Settings() {
           <span className="muted small">Sync reads every incident and postmortem again. It can take a minute.</span>
         </div>
       </form>
+
+      {configured && (
+        <section className="card form demo-card">
+          <div>
+            <h2>Try it with demo data</h2>
+            <p className="muted small">
+              Creates the ShopLine story in the projects and space above: 11 postmortem fixes in {form.actionProjectKey}, 6 past
+              incidents in {form.incidentProjectKey} and 6 postmortem pages in {form.postmortemSpaceKey}. Use a test site. Running it
+              again only adds what is missing.
+            </p>
+          </div>
+          <div className="form-actions">
+            <button type="button" onClick={loadDemo} disabled={demo.busy || saving || syncing}>
+              {demo.busy ? 'Loading demo data…' : demo.done ? 'Load demo data again' : 'Load demo data'}
+            </button>
+          </div>
+          {demo.lines.length > 0 && (
+            <ul className="demo-log muted small" aria-live="polite">
+              {demo.lines.map((l, i) => (
+                <li key={i}>{l}</li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
     </div>
   );
 }
