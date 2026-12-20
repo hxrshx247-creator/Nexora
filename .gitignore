@@ -1,0 +1,11 @@
+node_modules/
+dist/
+ui/build/
+coverage/
+.env
+.env.*
+!.env.example
+scripts/.seed-state.json
+*.log
+.DS_Store
+Thumbs.db

@@ -1,0 +1,163 @@
+# Nexora: finds recurring incidents and checks whether their postmortem fixes actually shipped.
+# After `forge register`, the app id below is filled in for you.
+app:
+  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
+  runtime:
+    name: nodejs22.x
+
+modules:
+  jira:issuePanel:
+    - key: nexora-incident-panel
+      resource: main
+      resolver:
+        function: resolver
+      title: Nexora — recurrence check
+      icon: resource:main;icon.svg
+
+  jira:globalPage:
+    - key: nexora-dashboard
+      resource: main
+      resolver:
+        function: resolver
+      title: Nexora reliability
+
+  jira:adminPage:
+    - key: nexora-settings
+      resource: main
+      resolver:
+        function: resolver
+      title: Nexora settings
+
+  trigger:
+    - key: nexora-issue-created
+      function: on-issue-created
+      events:
+        - avi:jira:created:issue
+      filter:
+        ignoreSelf: true
+    - key: nexora-issue-updated
+      function: on-issue-updated
+      events:
+        - avi:jira:updated:issue
+      filter:
+        ignoreSelf: true
+    - key: nexora-page-changed
+      function: on-page-changed
+      events:
+        - avi:confluence:created:page
+        - avi:confluence:updated:page
+
+  scheduledTrigger:
+    - key: nexora-daily-check
+      function: daily-check
+      interval: day
+
+  rovo:agent:
+    - key: nexora-recurrence-investigator
+      name: Recurrence Investigator
+      description: Tells you whether an incident has happened before and whether the fixes from last time actually shipped.
+      prompt: |
+        You are the Recurrence Investigator for Nexora. You help engineers find out whether an
+        incident has happened before, and whether the fixes promised in past postmortems shipped.
+
+        Rules:
+        - Answer only from the results of your actions. Never guess or invent incidents, fixes or links.
+        - Always cite Jira issue keys (for example INC-3, ENG-41) and include their links.
+        - Never say a fix is verified, done or shipped unless its stage is VERIFIED. A fix that is
+          "Done" in Jira with no merged PR is CLOSED_NO_EVIDENCE: say clearly that there is no
+          evidence it shipped.
+        - Explain a match using its reasons (shared service, shared symptoms, similar wording) and its score.
+        - If an action returns an error, tell the user what it says and what to try next.
+
+        How to work:
+        - "Has this happened before?" → use find-similar-incidents with the incident key
+          (from the user, or the issue they are viewing). Then use get-fix-status on the best
+          past match to show which of its fixes are not verified.
+        - "Did we fix it?" or "What happened to the fixes from INC-x?" → get-fix-status.
+        - "Which fixes never shipped?" or "What is still open for <service>?" → list-unverified-fixes,
+          with the service when one is named.
+        Keep answers short: one line of verdict first, then a bullet per incident or fix.
+      conversationStarters:
+        - Has this incident happened before?
+        - Which postmortem fixes never shipped?
+        - What is still open for payments-api?
+      actions:
+        - find-similar-incidents
+        - get-fix-status
+        - list-unverified-fixes
+
+  action:
+    - key: find-similar-incidents
+      name: Find similar incidents
+      function: rovo-find-similar
+      actionVerb: GET
+      description: Finds past incidents that look like the given incident, with match scores, reasons and the past fixes that are not verified.
+      inputs:
+        issueKey:
+          title: Incident key
+          type: string
+          required: true
+          description: The Jira key of the incident to check, for example INC-7.
+    - key: get-fix-status
+      name: Get fix status
+      function: rovo-fix-status
+      actionVerb: GET
+      description: Lists the postmortem action items of an incident with their evidence ladder stage and the evidence behind it.
+      inputs:
+        issueKey:
+          title: Incident key
+          type: string
+          required: true
+          description: The Jira key of the past incident, for example INC-3.
+    - key: list-unverified-fixes
+      name: List unverified fixes
+      function: rovo-unverified
+      actionVerb: GET
+      description: Lists postmortem fixes that are closed without evidence, overdue or still open, riskiest first. Optionally for one service.
+      inputs:
+        service:
+          title: Service
+          type: string
+          required: false
+          description: A service (Jira component) such as payments-api. Leave empty for all services.
+
+  function:
+    - key: resolver
+      handler: index.resolver
+    - key: on-issue-created
+      handler: index.onIssueCreated
+    - key: on-issue-updated
+      handler: index.onIssueUpdated
+    - key: on-page-changed
+      handler: index.onPageChanged
+    - key: daily-check
+      handler: index.dailyCheck
+    - key: rovo-find-similar
+      handler: index.findSimilarIncidents
+    - key: rovo-fix-status
+      handler: index.getFixStatus
+    - key: rovo-unverified
+      handler: index.listUnverifiedFixes
+
+resources:
+  # One Custom UI bundle for all three screens; it picks the screen from the module key.
+  # Build it first: npm run build:ui
+  - key: main
+    path: ui/build
+
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:jira-user
+    - storage:app
+    - read:page:confluence
+    - read:space:confluence
+    - read:confluence-content.summary
+    - search:confluence
+    - read:confluence-content.all
+    - read:label:confluence
+  external:
+    fetch:
+      backend:
+        - api.github.com
