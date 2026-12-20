@@ -516,6 +516,7 @@ html:not(.js) .reveal, .reduce .reveal { opacity: 1; transform: none; }
 .star.is-open .star__arms { stroke-width: .5; stroke: rgba(231, 229, 237, .85); }
 .star.is-open .star__fill { opacity: .07; }
 .star.is-open .star__hint { opacity: 0; }
+.js .star__hint { display: none; } /* the star unveils itself on scroll */
 
 .star__panel { position: absolute; inset: 0; z-index: 3; display: grid; grid-template: 1fr 1fr / 1fr 1fr; pointer-events: none; }
 .star__panel[hidden] { display: grid; visibility: hidden; }
@@ -567,10 +568,11 @@ html:not(.js) .reveal, .reduce .reveal { opacity: 1; transform: none; }
 :root { --mx: 70vw; --my: 40vh; --lo: 0; --lb: .22; --lc: .07; }
 .light { position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; opacity: var(--lo); }
 .light i { position: absolute; left: 0; top: 0; border-radius: 50%; will-change: transform; }
-.light__broad { width: 1300px; height: 1300px; margin: -650px 0 0 -650px; opacity: calc(var(--lb) / .22); transform: translate3d(var(--mx), var(--my), 0);
-  background: radial-gradient(closest-side, rgba(170, 165, 202, .22), rgba(170, 165, 202, .09) 45%, rgba(170, 165, 202, .025) 75%, transparent); }
-.light__core { width: 320px; height: 320px; margin: -160px 0 0 -160px; opacity: calc(var(--lc) / .07); transform: translate3d(var(--mx), var(--my), 0);
-  background: radial-gradient(closest-side, rgba(231, 229, 237, .07), rgba(231, 229, 237, .025) 55%, transparent); }
+/* a tighter, more coloured light: lavender-violet, not a grey wash */
+.light__broad { width: 620px; height: 620px; margin: -310px 0 0 -310px; opacity: calc(var(--lb) / .22); transform: translate3d(var(--mx), var(--my), 0);
+  background: radial-gradient(closest-side, rgba(150, 138, 232, .30), rgba(140, 128, 220, .13) 45%, rgba(130, 120, 210, .03) 78%, transparent); }
+.light__core { width: 180px; height: 180px; margin: -90px 0 0 -90px; opacity: calc(var(--lc) / .07); transform: translate3d(var(--mx), var(--my), 0);
+  background: radial-gradient(closest-side, rgba(208, 200, 255, .16), rgba(190, 180, 250, .05) 60%, transparent); }
 html:not(.has-light) .light { display: none; }
 
 /* edge light: a panel's hairline brightens near the cursor, from the same --mx/--my (no listener of its own) */

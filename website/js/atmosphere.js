@@ -12,7 +12,7 @@
   if (reduce || !fine) return;
   root.classList.add('has-light');
 
-  var HERO = { b: 0.20, c: 0.06 }, REST = { b: 0.12, c: 0.04 };
+  var HERO = { b: 0.22, c: 0.07 }, REST = { b: 0.18, c: 0.06 };
   var NEAR = 120;
   var hero = document.querySelector('.hero');
   var tx = innerWidth * 0.7, ty = innerHeight * 0.4, x = tx, y = ty;

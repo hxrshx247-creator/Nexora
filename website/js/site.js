@@ -221,4 +221,11 @@
   }
   btn.addEventListener('click', function () { setStar(btn.getAttribute('aria-expanded') !== 'true'); });
   star.addEventListener('keydown', function (e) { if (e.key === 'Escape' && star.classList.contains('is-open')) { setStar(false); btn.focus(); } });
+  /* the star unveils itself once it scrolls into view (the button still toggles it) */
+  if ('IntersectionObserver' in window && !reduce) {
+    var sio = new IntersectionObserver(function (es) {
+      es.forEach(function (e) { if (e.isIntersecting) { setTimeout(function () { setStar(true); }, 350); sio.disconnect(); } });
+    }, { threshold: 0.6 });
+    sio.observe(star);
+  } else setStar(true);
 })();
